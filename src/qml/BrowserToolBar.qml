@@ -86,8 +86,8 @@ QQC2.ToolBar {
             }
             Component.onCompleted: showCurrent()
 
-            onAccepted: {
-                const target = UrlUtils.fromUserInput(text);
+            function go(target) {
+                completion.close();
                 if (target.toString() === "")
                     return;
                 if (bar.view)
@@ -96,9 +96,83 @@ QQC2.ToolBar {
                     bar.appWindow.requestTab(target, false, bar.tabs.currentIndex);
                 bar.view && bar.view.forceActiveFocus();
             }
+
+            onAccepted: {
+                if (completion.visible && suggestionList.currentIndex >= 0)
+                    go(completion.suggestions[suggestionList.currentIndex].url);
+                else
+                    go(UrlUtils.fromUserInput(text));
+            }
+            onTextEdited: {
+                completion.suggestions = History.suggestions(text, 8);
+                suggestionList.currentIndex = -1;
+                if (completion.suggestions.length > 0 && text.length > 0)
+                    completion.open();
+                else
+                    completion.close();
+            }
             Keys.onEscapePressed: {
+                if (completion.visible) {
+                    completion.close();
+                    return;
+                }
                 showCurrent();
                 bar.view && bar.view.forceActiveFocus();
+            }
+            Keys.onDownPressed: if (completion.visible) suggestionList.incrementCurrentIndex()
+            Keys.onUpPressed: if (completion.visible) suggestionList.decrementCurrentIndex()
+
+            // Закладка текущей страницы — внутри поля адреса, справа.
+            rightPadding: bookmarkButton.width + Kirigami.Units.smallSpacing
+            QQC2.ToolButton {
+                id: bookmarkButton
+                readonly property bool bookmarked: {
+                    Bookmarks.revision;
+                    return bar.view !== null && Bookmarks.isBookmarked(bar.view.url);
+                }
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                height: parent.height - 2
+                width: height
+                visible: bar.view !== null && address.currentUrl.toString().startsWith("http")
+                icon.name: bookmarked ? "bookmarks-bookmarked" : "bookmarks"
+                icon.color: bookmarked ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
+                text: bookmarked ? i18nc("@action:button", "Удалить закладку") : i18nc("@action:button", "Добавить в закладки")
+                display: QQC2.AbstractButton.IconOnly
+                flat: true
+                onClicked: Bookmarks.toggle(bar.view.url, bar.view.title)
+                QQC2.ToolTip.text: text + " (Ctrl+D)"
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            }
+
+            // Подсказки из закладок и истории.
+            QQC2.Popup {
+                id: completion
+                property var suggestions: []
+                y: address.height
+                width: address.width
+                padding: 0
+                focus: false
+                closePolicy: QQC2.Popup.CloseOnPressOutsideParent
+
+                contentItem: ListView {
+                    id: suggestionList
+                    implicitHeight: contentHeight
+                    model: completion.suggestions
+                    currentIndex: -1
+                    keyNavigationEnabled: false
+                    delegate: QQC2.ItemDelegate {
+                        required property var modelData
+                        required property int index
+                        width: ListView.view.width
+                        highlighted: ListView.isCurrentItem
+                        icon.name: modelData.bookmark ? "bookmarks" : "view-history"
+                        text: modelData.title ? modelData.title + "  —  " + UrlUtils.displayString(modelData.url)
+                                              : UrlUtils.displayString(modelData.url)
+                        onClicked: address.go(modelData.url)
+                    }
+                }
             }
 
             // Полоса загрузки по нижнему краю поля адреса.
@@ -161,6 +235,16 @@ QQC2.ToolBar {
                         checked = Qt.binding(() => AdBlock.enabled && !siteAllowed);
                         bar.view.reload();
                     }
+                }
+                QQC2.MenuItem {
+                    icon.name: "bookmarks"
+                    text: i18nc("@action:inmenu", "Закладки")
+                    onTriggered: bar.appWindow.showLibrary(0)
+                }
+                QQC2.MenuItem {
+                    icon.name: "view-history"
+                    text: i18nc("@action:inmenu", "История")
+                    onTriggered: bar.appWindow.showLibrary(1)
                 }
                 QQC2.MenuSeparator {}
                 QQC2.MenuItem {

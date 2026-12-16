@@ -51,6 +51,9 @@ Item {
 
             function pushState() {
                 page.tabs.updateState(page.uid, title, url, loading, playingAudio);
+                // В историю — когда страница загрузилась или сменила заголовок.
+                if (!loading)
+                    History.addVisit(url, title);
             }
             onTitleChanged: pushState()
             onUrlChanged: pushState()

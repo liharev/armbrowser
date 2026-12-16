@@ -57,6 +57,20 @@ Kirigami.AbstractApplicationWindow {
             toolBar.focusAddress();
     }
 
+    function currentTabIndex() {
+        return tabModel.currentIndex;
+    }
+
+    function showLibrary(page) {
+        libraryDialog.openPage(page);
+    }
+
+    function toggleBookmark() {
+        const view = tabModel.currentView;
+        if (view && view.url.toString().startsWith("http"))
+            Bookmarks.toggle(view.url, view.title);
+    }
+
     function showSettings() {
         settingsDialog.open();
     }
@@ -171,8 +185,16 @@ Kirigami.AbstractApplicationWindow {
         id: settingsDialog
     }
 
+    LibraryDialog {
+        id: libraryDialog
+        appWindow: root
+    }
+
     // --- Горячие клавиши ---------------------------------------------------
     Shortcut { sequences: [StandardKey.Preferences, "Ctrl+Shift+,"]; onActivated: root.showSettings() }
+    Shortcut { sequence: "Ctrl+D"; onActivated: root.toggleBookmark() }
+    Shortcut { sequences: ["Ctrl+Shift+O", "Ctrl+B"]; onActivated: root.showLibrary(0) }
+    Shortcut { sequence: "Ctrl+H"; onActivated: root.showLibrary(1) }
     Shortcut { sequences: [StandardKey.AddTab]; onActivated: root.newTab() }
     Shortcut { sequences: [StandardKey.Close]; onActivated: root.closeCurrentTab() }
     Shortcut { sequences: ["Ctrl+L", "Alt+D", "F6"]; onActivated: toolBar.focusAddress() }
