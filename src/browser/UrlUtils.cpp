@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "UrlUtils.h"
 
+#include <KConfigGroup>
+#include <KSharedConfig>
+
 #include <QClipboard>
 #include <QGuiApplication>
 
@@ -9,8 +12,9 @@
 
 UrlUtils::UrlUtils(QObject* parent)
     : QObject(parent)
-    , m_searchTemplate(QStringLiteral("https://duckduckgo.com/?q=%s"))
 {
+    const KConfigGroup group(KSharedConfig::openConfig(), QStringLiteral("General"));
+    m_searchTemplate = group.readEntry("SearchTemplate", QStringLiteral("https://duckduckgo.com/?q=%s"));
 }
 
 void UrlUtils::setSearchTemplate(const QString& tmpl)
@@ -18,6 +22,9 @@ void UrlUtils::setSearchTemplate(const QString& tmpl)
     if (tmpl == m_searchTemplate || !tmpl.contains(QLatin1String("%s")))
         return;
     m_searchTemplate = tmpl;
+    KConfigGroup group(KSharedConfig::openConfig(), QStringLiteral("General"));
+    group.writeEntry("SearchTemplate", m_searchTemplate);
+    group.sync();
     Q_EMIT searchTemplateChanged();
 }
 

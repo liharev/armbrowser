@@ -57,6 +57,10 @@ Kirigami.AbstractApplicationWindow {
             toolBar.focusAddress();
     }
 
+    function showSettings() {
+        settingsDialog.open();
+    }
+
     function closeCurrentTab() {
         tabModel.closeTab(tabModel.currentIndex);
     }
@@ -163,7 +167,12 @@ Kirigami.AbstractApplicationWindow {
         }
     }
 
+    SettingsDialog {
+        id: settingsDialog
+    }
+
     // --- Горячие клавиши ---------------------------------------------------
+    Shortcut { sequences: [StandardKey.Preferences, "Ctrl+Shift+,"]; onActivated: root.showSettings() }
     Shortcut { sequences: [StandardKey.AddTab]; onActivated: root.newTab() }
     Shortcut { sequences: [StandardKey.Close]; onActivated: root.closeCurrentTab() }
     Shortcut { sequences: ["Ctrl+L", "Alt+D", "F6"]; onActivated: toolBar.focusAddress() }

@@ -17,6 +17,7 @@ qt_add_qml_module(armbrowser
         qml/AdmissionMessage.qml
         qml/PageContextMenu.qml
         qml/DownloadsButton.qml
+        qml/SettingsDialog.qml
     SOURCES
         webview/GRef.h
         webview/ArmDisplayQt.h webview/ArmDisplayQt.cpp

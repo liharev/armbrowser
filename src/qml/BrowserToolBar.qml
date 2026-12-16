@@ -189,6 +189,12 @@ QQC2.ToolBar {
                     checked: bar.appWindow.visibility === Window.FullScreen
                     onTriggered: bar.appWindow.toggleFullscreen()
                 }
+                QQC2.MenuSeparator {}
+                QQC2.MenuItem {
+                    icon.name: "configure"
+                    text: i18nc("@action:inmenu", "Настроить ARM Browser…")
+                    onTriggered: bar.appWindow.showSettings()
+                }
             }
         }
     }
