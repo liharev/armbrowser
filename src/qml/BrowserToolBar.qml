@@ -140,6 +140,28 @@ QQC2.ToolBar {
                 }
                 QQC2.MenuSeparator {}
                 QQC2.MenuItem {
+                    id: adblockItem
+                    // Список исключений меняется — пересчитываем отметку.
+                    readonly property bool siteAllowed: {
+                        AdBlock.allowedSites;
+                        return bar.view !== null && AdBlock.isSiteAllowed(bar.view.url);
+                    }
+                    readonly property bool webPage: bar.view !== null
+                        && (bar.view.url.toString().startsWith("http:") || bar.view.url.toString().startsWith("https:"))
+                    icon.name: "security-high"
+                    text: i18nc("@action:inmenu", "Блокировать рекламу на этом сайте")
+                    checkable: true
+                    checked: AdBlock.enabled && !siteAllowed
+                    enabled: AdBlock.enabled && webPage
+                    onTriggered: {
+                        AdBlock.setSiteAllowed(bar.view.url, !checked);
+                        // Переключение разрывает привязку checked — восстанавливаем.
+                        checked = Qt.binding(() => AdBlock.enabled && !siteAllowed);
+                        bar.view.reload();
+                    }
+                }
+                QQC2.MenuSeparator {}
+                QQC2.MenuItem {
                     icon.name: "zoom-in"
                     text: i18nc("@action:inmenu", "Увеличить")
                     enabled: bar.view !== null

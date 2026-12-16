@@ -75,3 +75,19 @@ jobs:
       - name: Проверка QML
         run: |
           /usr/lib/qt6/bin/qmllint -I build src/qml/*.qml || true
+
+      - name: Проверка блокировщика рекламы
+        # Исходники EasyList и RU AdList из их репозиториев: те же правила,
+        # что в собранном списке ruadlist+easylist, который скачивает браузер.
+        run: |
+          mkdir -p lists
+          base=https://raw.githubusercontent.com/easylist
+          for f in easylist_general_block easylist_general_hide easylist_specific_block \
+                   easylist_specific_hide easylist_allowlist easylist_allowlist_general_hide \
+                   easylist_adservers easylist_thirdparty; do
+            curl -fsSL -o "lists/el_$f.txt" "$base/easylist/master/easylist/$f.txt"
+          done
+          for f in first_level specific_hide specific_block thirdparty whitelist; do
+            curl -fsSL -o "lists/ru_$f.txt" "$base/ruadlist/master/advblock/$f.txt"
+          done
+          build/bin/adblock-tool rules.json lists/*.txt

@@ -28,6 +28,7 @@
 #include "ArmWebView.h"
 
 #include "WebEngine.h"
+#include "adblock/AdBlocker.h"
 
 #include <QQmlEngine>
 #include <QQuickWindow>
@@ -739,8 +740,15 @@ void ArmWebView::onNotifyZoom(ArmWebView* self)
     Q_EMIT self->zoomFactorChanged();
 }
 
-void ArmWebView::onLoadChanged(WebKitWebView*, WebKitLoadEvent event, ArmWebView* self)
+void ArmWebView::onLoadChanged(WebKitWebView* webView, WebKitLoadEvent event, ArmWebView* self)
 {
+    // Фильтр рекламы включается или снимается до загрузки ресурсов страницы
+    // (сайт может быть в списке исключений).
+    if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED) {
+        const char* uri = webkit_web_view_get_uri(webView);
+        AdBlocker::instance()->applyForUrl(webkit_web_view_get_user_content_manager(webView),
+            QUrl(QString::fromUtf8(uri ? uri : "")));
+    }
     if (event == WEBKIT_LOAD_COMMITTED || event == WEBKIT_LOAD_FINISHED)
         Q_EMIT self->historyChanged();
 }

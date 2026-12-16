@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "adblock/AdBlocker.h"
 #include "resources/ResourceManager.h"
 
 #include <KAboutData>
@@ -36,6 +37,8 @@ int main(int argc, char* argv[])
     // Браузер переезжает в собственную cgroup до запуска процессов WebKit,
     // чтобы все они унаследовали лимиты.
     ResourceManager::instance()->initialize();
+    // Фильтр рекламы загружается с диска асинхронно, обычно до первой страницы.
+    AdBlocker::instance()->start();
 
     // Стиль Plasma: цвета, шрифты и тема берутся из настроек KDE.
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))

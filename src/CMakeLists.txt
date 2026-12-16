@@ -25,6 +25,8 @@ qt_add_qml_module(armbrowser
         browser/UrlUtils.h browser/UrlUtils.cpp
         resources/CgroupScope.h resources/CgroupScope.cpp
         resources/ResourceManager.h resources/ResourceManager.cpp
+        adblock/FilterConverter.h adblock/FilterConverter.cpp
+        adblock/AdBlocker.h adblock/AdBlocker.cpp
 )
 
 target_include_directories(armbrowser PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -37,7 +39,7 @@ target_compile_definitions(armbrowser PRIVATE
 # (signals/slots), поэтому используются только Q_SIGNALS/Q_SLOTS.
 
 target_link_libraries(armbrowser PRIVATE
-    Qt6::Core Qt6::DBus Qt6::Gui Qt6::GuiPrivate Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::OpenGL
+    Qt6::Core Qt6::DBus Qt6::Network Qt6::Gui Qt6::GuiPrivate Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::OpenGL
     KF6::CoreAddons KF6::I18n KF6::ConfigCore
     PkgConfig::WPE PkgConfig::EPOXY
 )
@@ -62,3 +64,11 @@ set_target_properties(armbrowser-extension PROPERTIES
 )
 install(TARGETS armbrowser-extension DESTINATION ${ARMBROWSER_EXTENSIONS_INSTALL_DIR})
 install(FILES org.armbrowser.ArmBrowser.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+
+# Проверка блокировщика рекламы на реальных списках (запускается в CI).
+if(BUILD_TESTING)
+    add_executable(adblock-tool ../tests/adblock_tool.cpp adblock/FilterConverter.cpp)
+    target_include_directories(adblock-tool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(adblock-tool PRIVATE Qt6::Core PkgConfig::WPE)
+    set_target_properties(adblock-tool PROPERTIES BUILD_RPATH "${ARMBROWSER_WPE_PREFIX}/lib")
+endif()

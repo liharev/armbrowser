@@ -2,6 +2,7 @@
 #include "WebEngine.h"
 
 #include "ArmDisplayQt.h"
+#include "adblock/AdBlocker.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -60,8 +61,6 @@ WebEngine::WebEngine()
     webkit_settings_set_enable_mediasource(m_settings.get(), TRUE);
     webkit_settings_set_enable_page_cache(m_settings.get(), TRUE);
     webkit_settings_set_javascript_can_open_windows_automatically(m_settings.get(), FALSE);
-
-    m_userContent = GRef<WebKitUserContentManager>::adopt(webkit_user_content_manager_new());
 }
 
 WPEDisplay* WebEngine::display()
@@ -119,12 +118,17 @@ WebKitWebView* WebEngine::createWebView()
     WPEDisplay* wpeDisplay = display();
     if (!wpeDisplay)
         return nullptr;
+    // Свой менеджер содержимого у каждой вкладки: фильтр блокировщика
+    // рекламы можно снять с одного сайта, не трогая остальные. Сам
+    // скомпилированный фильтр общий и памяти на вкладку почти не занимает.
+    auto userContent = GRef<WebKitUserContentManager>::adopt(webkit_user_content_manager_new());
+    AdBlocker::instance()->registerContentManager(userContent.get());
     return WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
         "display", wpeDisplay,
         "web-context", m_context.get(),
         "network-session", m_session.get(),
         "settings", m_settings.get(),
-        "user-content-manager", m_userContent.get(),
+        "user-content-manager", userContent.get(),
         nullptr));
 }
 

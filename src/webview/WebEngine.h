@@ -23,7 +23,6 @@ public:
 
     WebKitNetworkSession* networkSession() const { return m_session.get(); }
     WebKitWebContext* webContext() const { return m_context.get(); }
-    WebKitUserContentManager* userContentManager() const { return m_userContent.get(); }
     WebKitSettings* settings() const { return m_settings.get(); }
 
 private:
@@ -34,5 +33,4 @@ private:
     GRef<WebKitWebContext> m_context;
     GRef<WebKitNetworkSession> m_session;
     GRef<WebKitSettings> m_settings;
-    GRef<WebKitUserContentManager> m_userContent;
 };
