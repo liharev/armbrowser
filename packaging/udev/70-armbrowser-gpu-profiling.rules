@@ -1,0 +1,5 @@
+# Включает учёт времени GPU по процессам в драйвере Panthor (Mali-G610).
+# Без него в /proc/<pid>/fdinfo нет счётчика drm-engine-panthor, и индикатор
+# ресурсов armbrowser может показать только общую загрузку GPU системы.
+# Накладные расходы — отметки времени в начале и конце каждого задания GPU.
+ACTION=="add|bind", SUBSYSTEM=="platform", DRIVER=="panthor", ATTR{profiling}="1"

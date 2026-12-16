@@ -64,6 +64,8 @@ set_target_properties(armbrowser-extension PROPERTIES
 )
 install(TARGETS armbrowser-extension DESTINATION ${ARMBROWSER_EXTENSIONS_INSTALL_DIR})
 install(FILES org.armbrowser.ArmBrowser.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+# Учёт времени GPU по процессам (индикатор ресурсов показывает долю браузера).
+install(FILES ../packaging/udev/70-armbrowser-gpu-profiling.rules DESTINATION ${KDE_INSTALL_UDEVRULESDIR})
 
 # Проверка блокировщика рекламы на реальных списках (запускается в CI).
 if(BUILD_TESTING)
