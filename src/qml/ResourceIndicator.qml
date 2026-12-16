@@ -24,16 +24,19 @@ QQC2.ToolButton {
                                       : Kirigami.Theme.positiveTextColor
 
     function formatBytes(bytes) {
-        if (bytes < 0)
+        const n = Number(bytes);
+        if (!isFinite(n) || n < 0)
             return i18nc("@info value is unknown", "н/д");
-        return Qt.locale().formattedDataSize(bytes, 1, Locale.DataSizeTraditionalFormat);
+        return Qt.locale().formattedDataSize(Math.round(n), 1, Locale.DataSizeTraditionalFormat);
     }
     function formatCores(cores) {
-        return Number(cores).toLocaleString(Qt.locale(), "f", 1);
+        return Number(cores || 0).toLocaleString(Qt.locale(), "f", 1);
     }
 
-    text: i18nc("@action:button %1 is percent", "Ресурсы: %1 %", load)
-    display: QQC2.AbstractButton.TextOnly
+    // Содержимое рисует contentItem; text пустой, иначе стиль Plasma
+    // нарисует его поверх (как это было в первой версии).
+    text: ""
+    Accessible.name: i18nc("@action:button %1 is percent", "Ресурсы: %1 %", load)
     down: details.visible
     onClicked: details.visible ? details.close() : details.open()
 
@@ -171,13 +174,22 @@ QQC2.ToolButton {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(contentHeight, Kirigami.Units.gridUnit * 12)
                 clip: true
-                model: Resources.tabStats
+                // Список обновляется раз в секунду: только пока он открыт.
+                model: details.visible ? Resources.tabStats : []
                 QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
 
                 delegate: QQC2.ItemDelegate {
                     id: row
                     required property var modelData
-                    width: ListView.view.width
+                    width: ListView.view ? ListView.view.width : 0
+                    // Свои копии форматирования: делегаты пересоздаются каждую
+                    // секунду, и при удалении ссылки наружу уже не работают.
+                    function fmtBytes(b) {
+                        return Qt.locale().formattedDataSize(Math.max(0, Math.round(Number(b) || 0)), 1, Locale.DataSizeTraditionalFormat);
+                    }
+                    function fmtCores(c) {
+                        return Number(c || 0).toLocaleString(Qt.locale(), "f", 1);
+                    }
                     onClicked: indicator.tabs.currentIndex = modelData.index
 
                     contentItem: RowLayout {
@@ -205,8 +217,8 @@ QQC2.ToolButton {
                                 font: Kirigami.Theme.smallFont
                                 opacity: 0.7
                                 text: row.modelData.unloaded ? i18nc("@info:status", "Выгружена")
-                                    : row.modelData.frozen ? i18nc("@info:status %1 memory", "Заморожена · %1", indicator.formatBytes(row.modelData.memory))
-                                    : row.modelData.memory > 0 ? i18nc("@info:status %1 memory %2 cores", "%1 · %2 ядра", indicator.formatBytes(row.modelData.memory), indicator.formatCores(row.modelData.cpu))
+                                    : row.modelData.frozen ? i18nc("@info:status %1 memory", "Заморожена · %1", row.fmtBytes(row.modelData.memory))
+                                    : row.modelData.memory > 0 ? i18nc("@info:status %1 memory %2 cores", "%1 · %2 ядра", row.fmtBytes(row.modelData.memory), row.fmtCores(row.modelData.cpu))
                                     : i18nc("@info:status", "Работает")
                             }
                         }

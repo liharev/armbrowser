@@ -18,7 +18,7 @@ Kirigami.InlineMessage {
     property var check: ({})
 
     function formatBytes(bytes) {
-        return Qt.locale().formattedDataSize(bytes, 0, Locale.DataSizeTraditionalFormat);
+        return Qt.locale().formattedDataSize(Math.max(0, Math.round(Number(bytes) || 0)), 0, Locale.DataSizeTraditionalFormat);
     }
 
     function ask(req, result) {

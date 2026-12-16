@@ -4,6 +4,7 @@
 #include "ArmDisplayQt.h"
 #include "adblock/AdBlocker.h"
 #include "browser/DownloadModel.h"
+#include "NetworkSettings.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -41,10 +42,23 @@ WebEngine::WebEngine()
     QDir().mkpath(dataDir);
     QDir().mkpath(cacheDir);
 
+    // Сетевой процесс: кэши держит в памяти умеренно, остальное — на SSD.
+    {
+        WebKitMemoryPressureSettings* network = webkit_memory_pressure_settings_new();
+        webkit_memory_pressure_settings_set_memory_limit(network, 384);
+        webkit_network_session_set_memory_pressure_settings(network);
+        webkit_memory_pressure_settings_free(network);
+    }
+
     m_session = GRef<WebKitNetworkSession>::adopt(webkit_network_session_new(dataDir.toUtf8().constData(), cacheDir.toUtf8().constData()));
+    WebKitCookieManager* cookies = webkit_network_session_get_cookie_manager(m_session.get());
+    // Без постоянного хранилища cookies живут только до закрытия браузера:
+    // входы на сайты не запоминаются.
+    webkit_cookie_manager_set_persistent_storage(cookies, QString(dataDir + QStringLiteral("/cookies.sqlite")).toUtf8().constData(),
+        WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
     // Не принимать сторонние cookies: меньше слежки и меньше данных в памяти.
-    webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(m_session.get()),
-        WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
+    webkit_cookie_manager_set_accept_policy(cookies, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
+    applyProxySettings();
     webkit_network_session_set_itp_enabled(m_session.get(), TRUE);
     // Все загрузки (по ссылке, из контекстного меню, Content-Disposition)
     // проходят через сессию.
@@ -52,8 +66,23 @@ WebEngine::WebEngine()
         DownloadModel::instance()->add(download);
     }), nullptr);
 
-    m_context = GRef<WebKitWebContext>::adopt(webkit_web_context_new());
-    webkit_web_context_set_cache_model(m_context.get(), WEBKIT_CACHE_MODEL_WEB_BROWSER);
+    // Процессы страниц: при приближении к пределу WebKit сам чистит кэши
+    // (изображения, шрифты, JIT-код). Предел не убивает страницу.
+    WebKitMemoryPressureSettings* pressure = webkit_memory_pressure_settings_new();
+    webkit_memory_pressure_settings_set_memory_limit(pressure, 1024);
+    // Порядок важен: порог conservative должен быть ниже strict.
+    webkit_memory_pressure_settings_set_strict_threshold(pressure, 0.75);
+    webkit_memory_pressure_settings_set_conservative_threshold(pressure, 0.5);
+    webkit_memory_pressure_settings_set_kill_threshold(pressure, 0);
+    webkit_memory_pressure_settings_set_poll_interval(pressure, 5);
+    m_context = GRef<WebKitWebContext>::adopt(WEBKIT_WEB_CONTEXT(g_object_new(WEBKIT_TYPE_WEB_CONTEXT,
+        "memory-pressure-settings", pressure,
+        nullptr)));
+    webkit_memory_pressure_settings_free(pressure);
+    // Модель «просмотр документов»: меньше кэша в памяти и меньше страниц в
+    // кэше «назад/вперёд». Ресурсы сайтов всё равно лежат в дисковом кэше
+    // на SSD, повторная загрузка с него быстрая.
+    webkit_web_context_set_cache_model(m_context.get(), WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
     webkit_web_context_set_web_process_extensions_directory(m_context.get(), extensionsDirectory().toUtf8().constData());
     webkit_web_context_set_spell_checking_enabled(m_context.get(), TRUE);
     const char* const languages[] = { "ru_RU", "en_US", nullptr };
@@ -93,6 +122,28 @@ WPEDisplay* WebEngine::display()
     // Смена шрифта приложения приходит событием (сигнал fontChanged устарел).
     qGuiApp->installEventFilter(this);
     return m_display.get();
+}
+
+void WebEngine::applyProxySettings()
+{
+    if (!m_session)
+        return;
+    auto* net = NetworkSettings::instance();
+    const QString proxy = net->effectiveProxy();
+    if (proxy.isEmpty()) {
+        webkit_network_session_set_proxy_settings(m_session.get(), WEBKIT_NETWORK_PROXY_MODE_NO_PROXY, nullptr);
+        return;
+    }
+    QList<QByteArray> hosts;
+    for (const QString& h : net->ignoreHosts())
+        hosts.append(h.toUtf8());
+    QList<const char*> ptrs;
+    for (const QByteArray& h : std::as_const(hosts))
+        ptrs.append(h.constData());
+    ptrs.append(nullptr);
+    WebKitNetworkProxySettings* settings = webkit_network_proxy_settings_new(proxy.toUtf8().constData(), ptrs.data());
+    webkit_network_session_set_proxy_settings(m_session.get(), WEBKIT_NETWORK_PROXY_MODE_CUSTOM, settings);
+    webkit_network_proxy_settings_free(settings);
 }
 
 bool WebEngine::eventFilter(QObject* watched, QEvent* event)

@@ -278,6 +278,7 @@ void ArmWebView::tryCreateWebView()
         if (m_size.isValid())
             wpe_toplevel_resize(toplevel, m_size.width(), m_size.height());
     }
+    updateScale();
 
     GErrorPtr error;
     if (!arm_view_qt_initialize_rendering(view, this, error.out())) {
@@ -550,6 +551,24 @@ void ArmWebView::itemChange(ItemChange change, const ItemChangeData& data)
     QQuickItem::itemChange(change, data);
     if (change == ItemVisibleHasChanged)
         updateMapping();
+    else if (change == ItemDevicePixelRatioHasChanged)
+        updateScale();
+}
+
+void ArmWebView::updateScale()
+{
+    // При дробном масштабе экрана (1,25 в Plasma) страница должна рисоваться
+    // в физических пикселях: WebKit умножает размер буфера на масштаб
+    // окна, а сцена Qt выводит его в логический прямоугольник без
+    // растяжения. Иначе текст размывается.
+    auto* view = wpeView();
+    QQuickWindow* win = window();
+    if (!view || !win)
+        return;
+    const double scale = win->effectiveDevicePixelRatio();
+    auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view));
+    if (toplevel && scale > 0 && !qFuzzyCompare(wpe_toplevel_get_scale(toplevel), scale))
+        wpe_toplevel_scale_changed(toplevel, scale);
 }
 
 void ArmWebView::hostScheduleUpdate()
@@ -573,7 +592,10 @@ QSGNode* ArmWebView::updatePaintNode(QSGNode* node, UpdatePaintNodeData*)
 
     auto* textureNode = static_cast<QSGSimpleTextureNode*>(node);
     GErrorPtr error;
-    QSGTexture* texture = arm_view_qt_render_buffer_to_texture(view, m_size, error.out());
+    // Буфер страницы — в физических пикселях (см. updateScale).
+    const double dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+    const QSize pixelSize(qRound(m_size.width() * dpr), qRound(m_size.height() * dpr));
+    QSGTexture* texture = arm_view_qt_render_buffer_to_texture(view, pixelSize, error.out());
     if (!texture)
         return textureNode;
 

@@ -237,6 +237,26 @@ QQC2.ToolBar {
                     }
                 }
                 QQC2.MenuItem {
+                    // Магазины и банки, которые не пускают через VPN.
+                    readonly property string host: bar.view ? bar.view.url.toString().replace(/^https?:\/\/(www\.)?/, "").split(/[\/:?#]/)[0] : ""
+                    readonly property bool direct: NetworkSettings.directHosts.some(h => host === h || host.endsWith("." + h))
+                    icon.name: "network-vpn"
+                    text: i18nc("@action:inmenu", "Открывать этот сайт без VPN")
+                    checkable: true
+                    checked: direct
+                    visible: NetworkSettings.effectiveProxy !== ""
+                    height: visible ? implicitHeight : 0
+                    enabled: host !== "" && adblockItem.webPage
+                    onTriggered: {
+                        if (direct)
+                            NetworkSettings.directHosts = NetworkSettings.directHosts.filter(h => !(host === h || host.endsWith("." + h)));
+                        else
+                            NetworkSettings.addDirectHost(host);
+                        checked = Qt.binding(() => direct);
+                        bar.view.reload();
+                    }
+                }
+                QQC2.MenuItem {
                     icon.name: "bookmarks"
                     text: i18nc("@action:inmenu", "Закладки")
                     onTriggered: bar.appWindow.showLibrary(0)

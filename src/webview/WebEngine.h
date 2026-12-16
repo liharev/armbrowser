@@ -25,6 +25,9 @@ public:
     WebKitWebContext* webContext() const { return m_context.get(); }
     WebKitSettings* settings() const { return m_settings.get(); }
 
+    // Прокси сетевой сессии по NetworkSettings.
+    void applyProxySettings();
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 

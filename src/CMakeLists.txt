@@ -25,6 +25,7 @@ qt_add_qml_module(armbrowser
         webview/ArmViewQt.h webview/ArmViewQt.cpp
         webview/ArmWebView.h webview/ArmWebView.cpp
         webview/WebEngine.h webview/WebEngine.cpp
+        webview/NetworkSettings.h webview/NetworkSettings.cpp
         browser/TabModel.h browser/TabModel.cpp
         browser/UrlUtils.h browser/UrlUtils.cpp
         browser/DownloadModel.h browser/DownloadModel.cpp

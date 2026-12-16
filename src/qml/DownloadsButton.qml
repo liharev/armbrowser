@@ -25,7 +25,7 @@ QQC2.ToolButton {
     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
 
     function formatBytes(bytes) {
-        return Qt.locale().formattedDataSize(bytes, 1, Locale.DataSizeTraditionalFormat);
+        return Qt.locale().formattedDataSize(Math.max(0, Math.round(Number(bytes) || 0)), 1, Locale.DataSizeTraditionalFormat);
     }
 
     // Новая загрузка: список открывается сам, чтобы было видно, куда она пошла.

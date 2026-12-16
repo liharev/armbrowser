@@ -214,6 +214,7 @@ private:
     ArmViewQt* wpeView() const;
     void connectSignals();
     void updateMapping();
+    void updateScale();
 
     static void onNotifyUri(ArmWebView*);
     static void onNotifyTitle(ArmWebView*);

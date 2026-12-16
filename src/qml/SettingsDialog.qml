@@ -50,6 +50,47 @@ Kirigami.Dialog {
 
             Kirigami.Separator {
                 Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: i18nc("@title:group", "Сеть")
+            }
+            QQC2.ComboBox {
+                Kirigami.FormData.label: i18nc("@label:listbox", "Прокси:")
+                model: [
+                    i18nc("@item:inlistbox", "Системный прокси KDE"),
+                    i18nc("@item:inlistbox", "Без прокси"),
+                    i18nc("@item:inlistbox", "Указать вручную"),
+                ]
+                currentIndex: NetworkSettings.mode
+                onActivated: index => NetworkSettings.mode = index
+            }
+            QQC2.TextField {
+                Kirigami.FormData.label: i18nc("@label:textbox", "Адрес прокси:")
+                visible: NetworkSettings.mode === NetworkSettings.Custom
+                placeholderText: "socks5://127.0.0.1:10808"
+                text: NetworkSettings.customProxy
+                onEditingFinished: NetworkSettings.customProxy = text
+            }
+            QQC2.Label {
+                Kirigami.FormData.label: i18nc("@label", "Сейчас:")
+                text: NetworkSettings.effectiveProxy || i18nc("@info", "напрямую")
+            }
+            QQC2.TextArea {
+                Kirigami.FormData.label: i18nc("@label:textbox", "Сайты без прокси:")
+                Layout.fillWidth: true
+                Layout.preferredHeight: Kirigami.Units.gridUnit * 4
+                placeholderText: "ozon.ru"
+                text: NetworkSettings.directHosts.join("\n")
+                onEditingFinished: NetworkSettings.directHosts = text.split("\n")
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 18
+                wrapMode: Text.Wrap
+                font: Kirigami.Theme.smallFont
+                text: i18nc("@info", "Сайты из этого списка открываются напрямую, мимо VPN, вместе с поддоменами. Это нужно магазинам и банкам, которые не пускают с адресов VPN.")
+            }
+
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
                 Kirigami.FormData.label: i18nc("@title:group", "Производительность")
             }
             RowLayout {

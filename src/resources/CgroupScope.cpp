@@ -210,6 +210,13 @@ bool CgroupScope::setFrozen(const QString& group, bool frozen)
     return isActive() && writeFile(path(group) + QStringLiteral("/cgroup.freeze"), frozen ? "1" : "0");
 }
 
+bool CgroupScope::reclaim(const QString& group, quint64 bytes)
+{
+    // memory.reclaim возвращает EAGAIN, если вытеснить столько не удалось;
+    // частичный результат нас тоже устраивает.
+    return isActive() && bytes > 0 && writeFile(path(group) + QStringLiteral("/memory.reclaim"), QByteArray::number(bytes));
+}
+
 bool CgroupScope::isPopulated(const QString& group) const
 {
     const QByteArray events = readFile(path(group) + QStringLiteral("/cgroup.events"));
@@ -227,6 +234,15 @@ std::optional<quint64> CgroupScope::memoryCurrent(const QString& group) const
         return std::nullopt;
     bool ok = false;
     quint64 v = readFile(path(group) + QStringLiteral("/memory.current")).trimmed().toULongLong(&ok);
+    return ok ? std::optional<quint64>(v) : std::nullopt;
+}
+
+std::optional<quint64> CgroupScope::swapCurrent(const QString& group) const
+{
+    if (!isActive())
+        return std::nullopt;
+    bool ok = false;
+    quint64 v = readFile(path(group) + QStringLiteral("/memory.swap.current")).trimmed().toULongLong(&ok);
     return ok ? std::optional<quint64>(v) : std::nullopt;
 }
 

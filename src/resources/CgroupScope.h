@@ -40,12 +40,16 @@ public:
     bool moveProcess(const QString& group, int pid);
     bool setCpuWeight(const QString& group, int weight);
     bool setFrozen(const QString& group, bool frozen);
+    // Просит ядро вытеснить до bytes памяти группы в swap (zram, затем
+    // файл подкачки на SSD). Работает и с замороженной группой.
+    bool reclaim(const QString& group, quint64 bytes);
     bool isPopulated(const QString& group) const;
     bool removeGroup(const QString& group);
 
     // Статистика. Пустое имя группы — весь браузер.
     std::optional<quint64> memoryCurrent(const QString& group = QString()) const;
     QHash<QByteArray, quint64> memoryStat(const QString& group = QString()) const;
+    std::optional<quint64> swapCurrent(const QString& group = QString()) const;
     std::optional<quint64> cpuUsageUsec(const QString& group = QString()) const;
     Pressure pressure(const char* resource, const QString& group = QString()) const;
     QList<int> processes(const QString& group = QString(), bool recursive = true) const;

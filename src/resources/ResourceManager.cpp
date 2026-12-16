@@ -298,6 +298,23 @@ void ResourceManager::setGroupFrozen(Group& group, bool frozen)
         ok = ::kill(group.pid, frozen ? SIGSTOP : SIGCONT) == 0; // резервный режим
     if (ok)
         group.frozen = frozen;
+    if (ok && frozen)
+        reclaimFrozen(group);
+}
+
+void ResourceManager::reclaimFrozen(Group& group)
+{
+    // Замороженную вкладку не выгружаем, а вытесняем её память в swap:
+    // сначала в zram, затем в файл подкачки на SSD. При возврате на вкладку
+    // страница подкачивается обратно за доли секунды и не загружается заново.
+    // Делаем это, только когда память действительно нужна.
+    if (!m_cgroup.isActive() || group.memory < (32ull << 20))
+        return;
+    const bool tight = m_level != Normal || m_memoryUsed > m_memoryBudget * 6 / 10;
+    if (!tight)
+        return;
+    m_cgroup.reclaim(group.name, group.memory * 9 / 10);
+    group.lastReclaim = QDateTime::currentDateTimeUtc();
 }
 
 void ResourceManager::thawTab(int uid)
@@ -376,9 +393,14 @@ void ResourceManager::sampleSystem(double dt)
     // Потребление браузера: всё, что числится за его cgroup, кроме
     // неактивного файлового кэша (его ядро отдаст по первому требованию).
     if (auto current = m_cgroup.memoryCurrent()) {
+        // Занятая память — без файлового кэша (его ядро отдаст само, а на
+        // SSD он дешёвый), но с shmem: это буферы GPU и общая память
+        // процессов, которые вытеснить можно только в swap.
         const auto stat = m_cgroup.memoryStat();
-        const quint64 inactiveFile = stat.value("inactive_file");
-        m_memoryUsed = *current > inactiveFile ? *current - inactiveFile : *current;
+        const quint64 file = stat.value("file");
+        const quint64 shmem = stat.value("shmem");
+        const quint64 cache = file > shmem ? file - shmem : 0;
+        m_memoryUsed = *current > cache ? *current - cache : *current;
     } else {
         // Резервный режим: сумма RSS процессов браузера.
         quint64 rss = 0;
@@ -403,6 +425,8 @@ void ResourceManager::sampleSystem(double dt)
             m_cpuCoresUsed = double(*usage - m_lastBrowserCpuUsec) / (dt * 1e6);
         m_lastBrowserCpuUsec = *usage;
     }
+
+    debugDump(available);
 
     const auto memPsi = m_cgroup.pressure("memory");
     const auto cpuPsi = m_cgroup.pressure("cpu");
@@ -473,6 +497,26 @@ void ResourceManager::sampleSystem(double dt)
             m_gpuLoad = load.isEmpty() ? -1 : load.split('@').first().toInt();
             m_gpuBrowserOnly = false;
         }
+    }
+}
+
+void ResourceManager::debugDump(quint64 available) const
+{
+    static const bool enabled = qEnvironmentVariableIntValue("ARMBROWSER_DEBUG_RESOURCES") > 0;
+    if (!enabled || m_tickCount % 5 != 0)
+        return;
+    const auto stat = m_cgroup.memoryStat();
+    qInfo("resources: load=%d%% level=%d used=%lluM budget=%lluM cap=%lluM avail=%lluM | current=%lluM anon=%lluM file=%lluM shmem=%lluM | cpu=%.2f psi mem=%.1f cpu=%.1f | gpu mem=%.0fM load=%d",
+        m_load, int(m_level), m_memoryUsed >> 20, m_memoryBudget >> 20, memoryCapBytes() >> 20, available >> 20,
+        m_cgroup.memoryCurrent().value_or(0) >> 20, stat.value("anon") >> 20, stat.value("file") >> 20, stat.value("shmem") >> 20,
+        m_cpuCoresUsed, m_memoryPressure, m_cpuPressure, m_gpuMemory / 1048576.0, m_gpuLoad);
+    for (const Group& g : m_groups) {
+        const auto gs = m_cgroup.memoryStat(g.name);
+        qInfo("  %s tabs=%lld frozen=%d mem=%lluM anon=%lluM file=%lluM shmem=%lluM swap=%lluM cpu=%.2f",
+            qPrintable(g.name), qlonglong(g.uids.size()), int(g.frozen), g.memory >> 20, gs.value("anon") >> 20,
+            gs.value("file") >> 20, gs.value("shmem") >> 20,
+            m_cgroup.swapCurrent(g.name).value_or(0) >> 20,
+            g.cpuCores);
     }
 }
 
@@ -584,6 +628,16 @@ void ResourceManager::applyPolicy()
         const int weight = hasCurrent ? kActiveWeight : kBackgroundWeight;
         if (m_cgroup.isActive() && g.weight != weight && m_cgroup.setCpuWeight(g.name, weight))
             g.weight = weight;
+    }
+
+    // При нехватке памяти — повторно вытесняем замороженные вкладки, которые
+    // успели подкачаться (например, их обновили в фоне), не чаще раза в 20 с.
+    if (m_level != Normal) {
+        const QDateTime now2 = QDateTime::currentDateTimeUtc();
+        for (Group& g : m_groups) {
+            if (g.frozen && (!g.lastReclaim.isValid() || g.lastReclaim.secsTo(now2) >= 20))
+                reclaimFrozen(g);
+        }
     }
 
     // Выгрузка по времени — с конца списка, чтобы индексы не сдвигались.

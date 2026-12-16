@@ -31,8 +31,12 @@ RowLayout {
 
                 width: Math.max(Kirigami.Units.gridUnit * 6,
                                 Math.min(Kirigami.Units.gridUnit * 14, bar.width / Math.max(1, strip.tabs.count)))
-                text: title || i18nc("@title:tab", "Новая вкладка")
-                QQC2.ToolTip.text: unloaded ? i18nc("@info:tooltip", "%1\nВыгружена для экономии памяти — откроется заново при переходе", text) : text
+                // Текст рисует собственный contentItem. Свойство text оставлено
+                // пустым: стиль Plasma рисует его ещё раз в фоне кнопки.
+                readonly property string tabTitle: title || i18nc("@title:tab", "Новая вкладка")
+                text: ""
+                Accessible.name: tabTitle
+                QQC2.ToolTip.text: unloaded ? i18nc("@info:tooltip", "%1\nВыгружена для экономии памяти — откроется заново при переходе", tabTitle) : tabTitle
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
 
@@ -53,7 +57,7 @@ RowLayout {
                     }
                     QQC2.Label {
                         Layout.fillWidth: true
-                        text: tabButton.text
+                        text: tabButton.tabTitle
                         elide: Text.ElideRight
                         // Выгруженная вкладка — приглушённым цветом и значком (не только цветом).
                         color: tabButton.unloaded ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.textColor

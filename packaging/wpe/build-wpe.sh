@@ -36,7 +36,7 @@ install_deps() {
         libgstreamer-plugins-bad1.0-dev libhyphen-dev libenchant-2-dev \
         libatk1.0-dev libatk-bridge2.0-dev libsysprof-capture-4-dev \
         libseccomp-dev bubblewrap xdg-dbus-proxy libexpat1-dev zlib1g-dev \
-        libbrotli-dev libzstd-dev
+        libbrotli-dev libzstd-dev patch
 }
 
 fetch_source() {
@@ -50,6 +50,13 @@ fetch_source() {
     echo "${WPE_SHA256}  ${tarball}" | sha256sum -c -
     rm -rf "wpewebkit-${WPE_VERSION}"
     tar xf "$tarball"
+    # Собственные исправления движка (см. комментарии в патчах).
+    local patch
+    for patch in "$HERE"/patches/*.patch; do
+        [ -e "$patch" ] || continue
+        log "Патч $(basename "$patch")"
+        patch -d "wpewebkit-${WPE_VERSION}" -p1 --forward < "$patch"
+    done
 }
 
 configure_and_build() {

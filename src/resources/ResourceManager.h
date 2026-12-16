@@ -125,6 +125,7 @@ private:
         quint64 lastCpuUsec = 0;
         quint64 memory = 0;
         double cpuCores = 0;
+        QDateTime lastReclaim;
     };
 
     struct TabSession {
@@ -140,6 +141,8 @@ private:
     void computeLoad();
 
     void setGroupFrozen(Group&, bool frozen);
+    void reclaimFrozen(Group&);
+    void debugDump(quint64 available) const;
     void thawTab(int uid);
     void releaseTab(int uid);
     Group* groupForUid(int uid);
