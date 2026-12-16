@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CgroupScope.h"
+#include "browser/TabModel.h"
 
 #include <QDateTime>
 #include <QHash>
@@ -14,7 +15,6 @@
 
 class QJSEngine;
 class QQmlEngine;
-class TabModel;
 
 // Бюджет ресурсов браузера, индикатор загрузки и политика вкладок.
 //
@@ -27,7 +27,6 @@ class ResourceManager : public QObject {
     Q_OBJECT
     QML_NAMED_ELEMENT(Resources)
     QML_SINGLETON
-    Q_MOC_INCLUDE("browser/TabModel.h")
 
     Q_PROPERTY(TabModel* tabModel READ tabModel WRITE setTabModel NOTIFY tabModelChanged)
 

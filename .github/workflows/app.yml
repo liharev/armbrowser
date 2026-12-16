@@ -70,7 +70,7 @@ jobs:
       - name: Сборка
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr
-          cmake --build build
+          cmake --build build -- -k 0
 
       - name: Проверка QML
         run: |

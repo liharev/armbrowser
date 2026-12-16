@@ -11,6 +11,7 @@
 #include <QJSValue>
 #include <QPointer>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 #include <wpe/webkit.h>

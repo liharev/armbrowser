@@ -35,7 +35,15 @@ qt_add_qml_module(armbrowser
         adblock/AdBlocker.h adblock/AdBlocker.cpp
 )
 
-target_include_directories(armbrowser PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# Подкаталоги нужны и коду регистрации QML-типов, который включает
+# заголовки по имени файла.
+target_include_directories(armbrowser PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/adblock
+    ${CMAKE_CURRENT_SOURCE_DIR}/browser
+    ${CMAKE_CURRENT_SOURCE_DIR}/resources
+    ${CMAKE_CURRENT_SOURCE_DIR}/webview
+)
 target_compile_definitions(armbrowser PRIVATE
     ARMBROWSER_VERSION="${PROJECT_VERSION}"
     ARMBROWSER_EXTENSIONS_DIR="${ARMBROWSER_EXTENSIONS_INSTALL_DIR}"
