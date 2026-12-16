@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls as QQC2
+import QtQuick.Layouts
+import QtQuick.Window
+import org.kde.kirigami as Kirigami
+import org.armbrowser
+
+Kirigami.AbstractApplicationWindow {
+    id: root
+
+    property list<string> startUrls
+    // Страница запросила полноэкранный режим (например, видео).
+    property bool contentFullscreen: false
+
+    width: Kirigami.Units.gridUnit * 64
+    height: Kirigami.Units.gridUnit * 40
+    minimumWidth: Kirigami.Units.gridUnit * 22
+    minimumHeight: Kirigami.Units.gridUnit * 16
+
+    title: {
+        const view = tabModel.currentView;
+        const pageTitle = view && view.title ? view.title : "";
+        return pageTitle ? i18nc("@title:window %1 is the page title", "%1 — ARM Browser", pageTitle)
+                         : i18nc("@title:window", "ARM Browser");
+    }
+
+    TabModel {
+        id: tabModel
+        onLastTabClosed: root.close()
+    }
+
+    function openUrl(url, background) {
+        return tabModel.openTab(url, background === true, tabModel.currentIndex);
+    }
+
+    function newTab() {
+        tabModel.openTab("about:blank", false, tabModel.count - 1);
+        toolBar.focusAddress();
+    }
+
+    function closeCurrentTab() {
+        tabModel.closeTab(tabModel.currentIndex);
+    }
+
+    function setContentFullscreen(fullscreen) {
+        contentFullscreen = fullscreen;
+        if (fullscreen)
+            root.showFullScreen();
+        else
+            root.showNormal();
+    }
+
+    function toggleFullscreen() {
+        if (root.visibility === Window.FullScreen) {
+            contentFullscreen = false;
+            root.showNormal();
+        } else {
+            root.showFullScreen();
+        }
+    }
+
+    header: ColumnLayout {
+        spacing: 0
+        visible: !root.contentFullscreen
+
+        BrowserToolBar {
+            id: toolBar
+            Layout.fillWidth: true
+            tabs: tabModel
+            appWindow: root
+        }
+
+        TabStrip {
+            Layout.fillWidth: true
+            tabs: tabModel
+            appWindow: root
+        }
+
+        Kirigami.Separator {
+            Layout.fillWidth: true
+        }
+    }
+
+    // Страницы вкладок. Показывается только текущая; остальные сняты с экрана.
+    Item {
+        id: pages
+        anchors.fill: parent
+
+        Repeater {
+            model: tabModel
+            delegate: TabPage {
+                tabs: tabModel
+                appWindow: root
+                width: pages.width
+                height: pages.height
+            }
+        }
+    }
+
+    // Адрес ссылки под курсором, как строка состояния, но без отдельной полосы.
+    QQC2.Label {
+        id: linkHint
+        readonly property string link: tabModel.currentView ? tabModel.currentView.hoveredLink : ""
+        visible: link.length > 0
+        text: link
+        elide: Text.ElideMiddle
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        width: Math.min(implicitWidth + leftPadding + rightPadding, parent.width / 2)
+        leftPadding: Kirigami.Units.smallSpacing
+        rightPadding: Kirigami.Units.smallSpacing
+        topPadding: Kirigami.Units.smallSpacing / 2
+        bottomPadding: Kirigami.Units.smallSpacing / 2
+        background: Rectangle {
+            color: Kirigami.Theme.backgroundColor
+            border.color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.2)
+            radius: Kirigami.Units.cornerRadius
+        }
+    }
+
+    // --- Горячие клавиши ---------------------------------------------------
+    Shortcut { sequences: [StandardKey.AddTab]; onActivated: root.newTab() }
+    Shortcut { sequences: [StandardKey.Close]; onActivated: root.closeCurrentTab() }
+    Shortcut { sequences: ["Ctrl+L", "Alt+D", "F6"]; onActivated: toolBar.focusAddress() }
+    Shortcut { sequences: [StandardKey.Refresh, "Ctrl+R"]; onActivated: tabModel.currentView && tabModel.currentView.reload() }
+    Shortcut { sequences: ["Ctrl+Shift+R", "Shift+F5"]; onActivated: tabModel.currentView && tabModel.currentView.reloadBypassCache() }
+    Shortcut { sequences: [StandardKey.Back]; onActivated: tabModel.currentView && tabModel.currentView.goBack() }
+    Shortcut { sequences: [StandardKey.Forward]; onActivated: tabModel.currentView && tabModel.currentView.goForward() }
+    Shortcut { sequences: [StandardKey.NextChild, "Ctrl+PgDown"]; onActivated: tabModel.currentIndex = (tabModel.currentIndex + 1) % tabModel.count }
+    Shortcut { sequences: [StandardKey.PreviousChild, "Ctrl+PgUp"]; onActivated: tabModel.currentIndex = (tabModel.currentIndex - 1 + tabModel.count) % tabModel.count }
+    Shortcut { sequences: [StandardKey.ZoomIn, "Ctrl+="]; onActivated: tabModel.currentView && (tabModel.currentView.zoomFactor += 0.1) }
+    Shortcut { sequences: [StandardKey.ZoomOut]; onActivated: tabModel.currentView && (tabModel.currentView.zoomFactor -= 0.1) }
+    Shortcut { sequence: "Ctrl+0"; onActivated: tabModel.currentView && (tabModel.currentView.zoomFactor = 1.0) }
+    Shortcut { sequences: [StandardKey.FullScreen, "F11"]; onActivated: root.toggleFullscreen() }
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.visibility === Window.FullScreen
+        onActivated: root.toggleFullscreen()
+    }
+
+    Component.onCompleted: {
+        if (startUrls.length === 0) {
+            tabModel.openTab("about:blank", false, -1);
+            toolBar.focusAddress();
+        } else {
+            for (let i = 0; i < startUrls.length; ++i)
+                tabModel.openTab(startUrls[i], i > 0, tabModel.count - 1);
+        }
+    }
+}

@@ -1,0 +1,77 @@
+name: Browser (arm64 build check)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/app.yml'
+  workflow_run:
+    workflows: ['WPE WebKit (arm64 .deb)']
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04-arm
+    container: ubuntu:26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Зависимости
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl jq \
+            cmake ninja-build g++ pkgconf extra-cmake-modules gettext \
+            qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-declarative-private-dev \
+            qt6-declarative-dev-tools libkirigami-dev libkf6coreaddons-dev libkf6i18n-dev \
+            libkf6config-dev libepoxy-dev libglib2.0-dev libsoup-3.0-dev \
+            qml6-module-org-kde-kirigami qml6-module-qtquick-dialogs
+
+      - name: Найти последний собранный движок
+        id: wpe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/wpe.yml/runs?status=success&per_page=1" \
+            | jq -r '.workflow_runs[0].id // empty')
+          if [ -z "$run_id" ]; then
+            echo "Движок ещё не собран: сначала должен пройти workflow wpe.yml" >&2
+            exit 1
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ steps.wpe.outputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: armbrowser-wpewebkit-*
+          merge-multiple: true
+          path: wpe-deb
+
+      - name: Установить движок
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: apt-get install -y --no-install-recommends ./wpe-deb/*.deb
+
+      - name: Сборка
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build
+
+      - name: Проверка QML
+        run: |
+          /usr/lib/qt6/bin/qmllint -I build src/qml/*.qml || true

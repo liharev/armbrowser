@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <KAboutData>
+#include <KLocalizedContext>
+#include <KLocalizedString>
+
+#include <QApplication>
+#include <QDir>
+#include <QIcon>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QUrl>
+
+int main(int argc, char* argv[])
+{
+    // Страницы WPE отдаются как dmabuf и привязываются к GL-текстурам,
+    // поэтому сцене Qt Quick нужен OpenGL (GLES на Mali-G610).
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+
+    QApplication app(argc, argv);
+    KLocalizedString::setApplicationDomain("armbrowser");
+
+    KAboutData about(QStringLiteral("armbrowser"),
+        i18nc("@title", "ARM Browser"),
+        QStringLiteral(ARMBROWSER_VERSION),
+        i18n("Лёгкий браузер для Radxa ROCK 5T"),
+        KAboutLicense::GPL_V3);
+    about.setOrganizationDomain("armbrowser.local");
+    about.setDesktopFileName(QStringLiteral("org.armbrowser.ArmBrowser"));
+    KAboutData::setApplicationData(about);
+    QGuiApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("internet-web-browser")));
+
+    // Стиль Plasma: цвета, шрифты и тема берутся из настроек KDE.
+    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
+        QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
+
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextObject(new KLocalizedContext(&engine));
+
+    QStringList urls;
+    for (int i = 1; i < argc; ++i)
+        urls << QUrl::fromUserInput(QString::fromLocal8Bit(argv[i]), QDir::currentPath()).toString();
+    engine.setInitialProperties({ { QStringLiteral("startUrls"), urls } });
+
+    engine.loadFromModule("org.armbrowser", "Main");
+    if (engine.rootObjects().isEmpty())
+        return 1;
+    return app.exec();
+}

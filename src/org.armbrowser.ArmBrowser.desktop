@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=ARM Browser
+Name[ru]=ARM Browser
+GenericName=Web Browser
+GenericName[ru]=Веб-браузер
+Comment=Lightweight web browser for Radxa ROCK 5T
+Comment[ru]=Лёгкий браузер для Radxa ROCK 5T
+Exec=armbrowser %U
+Icon=internet-web-browser
+Terminal=false
+Categories=Network;WebBrowser;Qt;KDE;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=armbrowser
+Keywords=web;browser;internet;
+Keywords[ru]=веб;браузер;интернет;

@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QObject>
+#include <QUrl>
+#include <QtQml/qqmlregistration.h>
+
+// Разбор того, что пользователь ввёл в адресную строку.
+class UrlUtils : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(QString searchTemplate READ searchTemplate WRITE setSearchTemplate NOTIFY searchTemplateChanged)
+public:
+    explicit UrlUtils(QObject* parent = nullptr);
+
+    // Адрес, если ввод похож на адрес, иначе — поисковый запрос.
+    Q_INVOKABLE QUrl fromUserInput(const QString& input) const;
+    // Короткая форма адреса для показа в строке (без https://, без завершающего /).
+    Q_INVOKABLE QString displayString(const QUrl& url) const;
+
+    QString searchTemplate() const { return m_searchTemplate; }
+    void setSearchTemplate(const QString&);
+
+    static bool looksLikeAddress(const QString& input);
+
+Q_SIGNALS:
+    void searchTemplateChanged();
+
+private:
+    QString m_searchTemplate;
+};

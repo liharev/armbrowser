@@ -1,0 +1,802 @@
+// SPDX-License-Identifier: BSD-2-Clause
+/*
+ * Copyright (C) 2018, 2019, 2024 Igalia S.L.
+ * Copyright (C) 2026 armbrowser contributors
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * HOLDERS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+#include "ArmWebView.h"
+
+#include "WebEngine.h"
+
+#include <QQmlEngine>
+#include <QQuickWindow>
+#include <QRunnable>
+#include <QSGSimpleTextureNode>
+
+// --- ScriptDialogRequest ----------------------------------------------------
+
+ScriptDialogRequest::ScriptDialogRequest(WebKitScriptDialog* dialog, QObject* parent)
+    : QObject(parent)
+    , m_dialog(webkit_script_dialog_ref(dialog))
+{
+}
+
+ScriptDialogRequest::~ScriptDialogRequest()
+{
+    finish();
+}
+
+ScriptDialogRequest::Kind ScriptDialogRequest::kind() const
+{
+    if (!m_dialog)
+        return Alert;
+    switch (webkit_script_dialog_get_dialog_type(m_dialog)) {
+    case WEBKIT_SCRIPT_DIALOG_CONFIRM:
+        return Confirm;
+    case WEBKIT_SCRIPT_DIALOG_PROMPT:
+        return Prompt;
+    case WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM:
+        return BeforeUnload;
+    case WEBKIT_SCRIPT_DIALOG_ALERT:
+    default:
+        return Alert;
+    }
+}
+
+QString ScriptDialogRequest::message() const
+{
+    return m_dialog ? QString::fromUtf8(webkit_script_dialog_get_message(m_dialog)) : QString();
+}
+
+QString ScriptDialogRequest::defaultText() const
+{
+    if (!m_dialog || kind() != Prompt)
+        return {};
+    return QString::fromUtf8(webkit_script_dialog_prompt_get_default_text(m_dialog));
+}
+
+void ScriptDialogRequest::accept(const QString& text)
+{
+    if (!m_dialog)
+        return;
+    switch (kind()) {
+    case Confirm:
+    case BeforeUnload:
+        webkit_script_dialog_confirm_set_confirmed(m_dialog, TRUE);
+        break;
+    case Prompt:
+        webkit_script_dialog_prompt_set_text(m_dialog, text.toUtf8().constData());
+        break;
+    case Alert:
+        break;
+    }
+    finish();
+}
+
+void ScriptDialogRequest::reject()
+{
+    if (!m_dialog)
+        return;
+    if (kind() == Confirm || kind() == BeforeUnload)
+        webkit_script_dialog_confirm_set_confirmed(m_dialog, FALSE);
+    finish();
+}
+
+void ScriptDialogRequest::finish()
+{
+    if (!m_dialog)
+        return;
+    webkit_script_dialog_close(m_dialog);
+    webkit_script_dialog_unref(m_dialog);
+    m_dialog = nullptr;
+    deleteLater();
+}
+
+// --- FileChooserRequest -----------------------------------------------------
+
+FileChooserRequest::FileChooserRequest(WebKitFileChooserRequest* request, QObject* parent)
+    : QObject(parent)
+    , m_request(request)
+{
+}
+
+FileChooserRequest::~FileChooserRequest()
+{
+    cancel();
+}
+
+bool FileChooserRequest::multiple() const
+{
+    return webkit_file_chooser_request_get_select_multiple(m_request.get());
+}
+
+QStringList FileChooserRequest::nameFilters() const
+{
+    QStringList filters;
+    if (const char* const* mimeTypes = webkit_file_chooser_request_get_mime_types(m_request.get())) {
+        QStringList patterns;
+        for (auto* it = mimeTypes; *it; ++it)
+            patterns << QString::fromUtf8(*it);
+        if (!patterns.isEmpty())
+            filters << QStringLiteral("(%1)").arg(patterns.join(QLatin1Char(' ')));
+    }
+    return filters;
+}
+
+void FileChooserRequest::select(const QList<QUrl>& files)
+{
+    if (m_done)
+        return;
+    m_done = true;
+    QList<QByteArray> paths;
+    for (const QUrl& url : files)
+        paths << url.toLocalFile().toUtf8();
+    std::vector<const char*> argv;
+    for (const QByteArray& p : paths)
+        argv.push_back(p.constData());
+    argv.push_back(nullptr);
+    webkit_file_chooser_request_select_files(m_request.get(), argv.data());
+    deleteLater();
+}
+
+void FileChooserRequest::cancel()
+{
+    if (m_done)
+        return;
+    m_done = true;
+    webkit_file_chooser_request_cancel(m_request.get());
+    deleteLater();
+}
+
+// --- ArmWebView -------------------------------------------------------------
+
+ArmWebView::ArmWebView(QQuickItem* parent)
+    : QQuickItem(parent)
+{
+    setFlag(ItemHasContents, true);
+    setFlag(ItemIsFocusScope, true);
+    setActiveFocusOnTab(true);
+    setAcceptedMouseButtons(Qt::AllButtons);
+    setAcceptHoverEvents(true);
+    setAcceptTouchEvents(true);
+    connect(this, &QQuickItem::windowChanged, this, &ArmWebView::onWindowChanged);
+}
+
+ArmWebView::~ArmWebView()
+{
+    if (!m_webView)
+        return;
+    g_signal_handlers_disconnect_by_data(m_webView.get(), this);
+    if (auto* view = wpeView()) {
+        arm_view_qt_detach_host(view);
+        if (auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view)))
+            arm_toplevel_qt_set_client(ARM_TOPLEVEL_QT(toplevel), nullptr);
+
+        // GL-текстуру можно удалить только в потоке отрисовки.
+        if (auto* win = window()) {
+            class ReleaseJob : public QRunnable {
+            public:
+                explicit ReleaseJob(ArmViewQt* v)
+                    : m_view(WPE_VIEW(v)) { }
+                void run() override { arm_view_qt_invalidate_rendering(ARM_VIEW_QT(m_view.get())); }
+
+            private:
+                GRef<WPEView> m_view;
+            };
+            win->scheduleRenderJob(new ReleaseJob(view), QQuickWindow::NoStage);
+        }
+    }
+}
+
+ArmViewQt* ArmWebView::wpeView() const
+{
+    if (!m_webView)
+        return nullptr;
+    WPEView* view = webkit_web_view_get_wpe_view(m_webView.get());
+    return ARM_IS_VIEW_QT(view) ? ARM_VIEW_QT(view) : nullptr;
+}
+
+void ArmWebView::componentComplete()
+{
+    QQuickItem::componentComplete();
+    m_componentComplete = true;
+    tryCreateWebView();
+}
+
+void ArmWebView::onWindowChanged(QQuickWindow* win)
+{
+    disconnect(m_sceneGraphConnection);
+    m_sceneGraphReady = false;
+    if (!win)
+        return;
+
+    connect(win, &QQuickWindow::sceneGraphInvalidated, this, &ArmWebView::invalidateSceneGraph, Qt::DirectConnection);
+    connect(win, &QQuickWindow::activeChanged, this, &ArmWebView::updateToplevelState);
+    connect(win, &QQuickWindow::windowStateChanged, this, &ArmWebView::updateToplevelState);
+
+    if (win->isSceneGraphInitialized()) {
+        m_sceneGraphReady = true;
+        tryCreateWebView();
+    } else {
+        m_sceneGraphConnection = connect(win, &QQuickWindow::sceneGraphInitialized, this, [this] {
+            m_sceneGraphReady = true;
+            tryCreateWebView();
+        }, Qt::QueuedConnection);
+    }
+}
+
+void ArmWebView::tryCreateWebView()
+{
+    if (m_webView || !m_componentComplete || !m_sceneGraphReady || !window())
+        return;
+
+    bool adopted = false;
+    if (m_adopt) {
+        m_webView = m_adopt->take();
+        m_adopt->deleteLater();
+        m_adopt = nullptr;
+        adopted = static_cast<bool>(m_webView);
+    }
+    if (!m_webView)
+        m_webView = GRef<WebKitWebView>::adopt(WebEngine::instance()->createWebView());
+    if (!m_webView) {
+        qWarning("ArmWebView: не удалось создать веб-вид");
+        return;
+    }
+
+    auto* view = wpeView();
+    if (!view) {
+        qWarning("ArmWebView: веб-вид создан не на дисплее armbrowser");
+        m_webView = nullptr;
+        return;
+    }
+
+    if (auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view))) {
+        arm_toplevel_qt_set_client(ARM_TOPLEVEL_QT(toplevel), this);
+        if (m_size.isValid())
+            wpe_toplevel_resize(toplevel, m_size.width(), m_size.height());
+    }
+
+    GErrorPtr error;
+    if (!arm_view_qt_initialize_rendering(view, this, error.out())) {
+        qWarning("ArmWebView: %s", error.message());
+        m_webView = nullptr;
+        return;
+    }
+    m_renderingInitialized = true;
+
+    connectSignals();
+    updateMapping();
+    updateToplevelState();
+
+    if (!adopted) {
+        if (!m_pendingUrl.isEmpty())
+            webkit_web_view_load_uri(m_webView.get(), m_pendingUrl.toString(QUrl::FullyEncoded).toUtf8().constData());
+        else if (!m_pendingHtml.isEmpty())
+            webkit_web_view_load_html(m_webView.get(), m_pendingHtml.toUtf8().constData(), m_pendingBaseUrl.toString().toUtf8().constData());
+    }
+    m_pendingHtml.clear();
+
+    Q_EMIT webViewReadyChanged();
+    Q_EMIT urlChanged();
+    Q_EMIT titleChanged();
+    Q_EMIT historyChanged();
+}
+
+void ArmWebView::connectSignals()
+{
+    auto* wv = m_webView.get();
+    g_signal_connect_swapped(wv, "notify::uri", G_CALLBACK(onNotifyUri), this);
+    g_signal_connect_swapped(wv, "notify::title", G_CALLBACK(onNotifyTitle), this);
+    g_signal_connect_swapped(wv, "notify::estimated-load-progress", G_CALLBACK(onNotifyProgress), this);
+    g_signal_connect_swapped(wv, "notify::is-loading", G_CALLBACK(onNotifyLoading), this);
+    g_signal_connect_swapped(wv, "notify::is-playing-audio", G_CALLBACK(onNotifyAudio), this);
+    g_signal_connect_swapped(wv, "notify::is-muted", G_CALLBACK(onNotifyMuted), this);
+    g_signal_connect_swapped(wv, "notify::zoom-level", G_CALLBACK(onNotifyZoom), this);
+    g_signal_connect(wv, "load-changed", G_CALLBACK(onLoadChanged), this);
+    g_signal_connect(wv, "load-failed", G_CALLBACK(onLoadFailed), this);
+    g_signal_connect(wv, "create", G_CALLBACK(onCreate), this);
+    g_signal_connect(wv, "ready-to-show", G_CALLBACK(onReadyToShow), this);
+    g_signal_connect(wv, "close", G_CALLBACK(onClose), this);
+    g_signal_connect(wv, "script-dialog", G_CALLBACK(onScriptDialog), this);
+    g_signal_connect(wv, "run-file-chooser", G_CALLBACK(onFileChooser), this);
+    g_signal_connect(wv, "mouse-target-changed", G_CALLBACK(onMouseTargetChanged), this);
+    g_signal_connect(wv, "web-process-terminated", G_CALLBACK(onWebProcessTerminated), this);
+}
+
+// --- Свойства ---------------------------------------------------------------
+
+QUrl ArmWebView::url() const
+{
+    if (!m_webView)
+        return m_pendingUrl;
+    const char* uri = webkit_web_view_get_uri(m_webView.get());
+    return uri ? QUrl(QString::fromUtf8(uri)) : m_pendingUrl;
+}
+
+void ArmWebView::setUrl(const QUrl& url)
+{
+    m_pendingUrl = url;
+    if (m_webView && !url.isEmpty())
+        webkit_web_view_load_uri(m_webView.get(), url.toString(QUrl::FullyEncoded).toUtf8().constData());
+    else
+        Q_EMIT urlChanged();
+}
+
+QString ArmWebView::title() const
+{
+    return m_webView ? QString::fromUtf8(webkit_web_view_get_title(m_webView.get())) : QString();
+}
+
+bool ArmWebView::isLoading() const
+{
+    return m_webView && webkit_web_view_is_loading(m_webView.get());
+}
+
+int ArmWebView::loadProgress() const
+{
+    return m_webView ? qRound(webkit_web_view_get_estimated_load_progress(m_webView.get()) * 100) : 0;
+}
+
+bool ArmWebView::canGoBack() const
+{
+    return m_webView && webkit_web_view_can_go_back(m_webView.get());
+}
+
+bool ArmWebView::canGoForward() const
+{
+    return m_webView && webkit_web_view_can_go_forward(m_webView.get());
+}
+
+bool ArmWebView::isPlayingAudio() const
+{
+    return m_webView && webkit_web_view_is_playing_audio(m_webView.get());
+}
+
+bool ArmWebView::isMuted() const
+{
+    return m_webView && webkit_web_view_get_is_muted(m_webView.get());
+}
+
+void ArmWebView::setMuted(bool muted)
+{
+    if (m_webView)
+        webkit_web_view_set_is_muted(m_webView.get(), muted);
+}
+
+double ArmWebView::zoomFactor() const
+{
+    return m_webView ? webkit_web_view_get_zoom_level(m_webView.get()) : 1.0;
+}
+
+void ArmWebView::setZoomFactor(double factor)
+{
+    if (m_webView)
+        webkit_web_view_set_zoom_level(m_webView.get(), qBound(0.3, factor, 5.0));
+}
+
+void ArmWebView::setActive(bool active)
+{
+    if (m_active == active)
+        return;
+    m_active = active;
+    updateMapping();
+    update();
+    Q_EMIT activeChanged();
+}
+
+void ArmWebView::setAdoptHandle(WebViewHandle* handle)
+{
+    if (m_webView) {
+        qWarning("ArmWebView.adopt можно задать только при создании");
+        return;
+    }
+    m_adopt = handle;
+}
+
+void ArmWebView::updateMapping()
+{
+    auto* view = wpeView();
+    if (!view)
+        return;
+    WPEView* wpe = WPE_VIEW(view);
+    const bool shown = m_active && isVisible();
+    if (shown) {
+        wpe_view_set_visible(wpe, TRUE);
+        if (!wpe_view_get_mapped(wpe))
+            wpe_view_map(wpe);
+    } else {
+        if (wpe_view_get_mapped(wpe))
+            wpe_view_unmap(wpe);
+        wpe_view_set_visible(wpe, FALSE);
+    }
+}
+
+// --- Навигация --------------------------------------------------------------
+
+void ArmWebView::goBack()
+{
+    if (m_webView)
+        webkit_web_view_go_back(m_webView.get());
+}
+
+void ArmWebView::goForward()
+{
+    if (m_webView)
+        webkit_web_view_go_forward(m_webView.get());
+}
+
+void ArmWebView::reload()
+{
+    if (m_webView)
+        webkit_web_view_reload(m_webView.get());
+}
+
+void ArmWebView::reloadBypassCache()
+{
+    if (m_webView)
+        webkit_web_view_reload_bypass_cache(m_webView.get());
+}
+
+void ArmWebView::stop()
+{
+    if (m_webView)
+        webkit_web_view_stop_loading(m_webView.get());
+}
+
+void ArmWebView::loadHtml(const QString& html, const QUrl& baseUrl)
+{
+    if (m_webView) {
+        webkit_web_view_load_html(m_webView.get(), html.toUtf8().constData(), baseUrl.toString().toUtf8().constData());
+        return;
+    }
+    m_pendingHtml = html;
+    m_pendingBaseUrl = baseUrl;
+}
+
+namespace {
+struct JsCallback {
+    QJSValue callback;
+    QPointer<ArmWebView> view;
+};
+}
+
+void ArmWebView::runJavaScript(const QString& script, const QJSValue& callback)
+{
+    if (!m_webView)
+        return;
+    auto* data = new JsCallback { callback, this };
+    const QByteArray utf8 = script.toUtf8();
+    webkit_web_view_evaluate_javascript(m_webView.get(), utf8.constData(), utf8.size(), nullptr, nullptr, nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer userData) {
+            std::unique_ptr<JsCallback> data(static_cast<JsCallback*>(userData));
+            GErrorPtr error;
+            JSCValue* value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, error.out());
+            if (!value) {
+                qWarning("JavaScript: %s", error.message());
+                return;
+            }
+            if (data->view && data->callback.isCallable()) {
+                QJSValue arg;
+                if (QQmlEngine* engine = qmlEngine(data->view.data())) {
+                    if (jsc_value_is_string(value) || jsc_value_is_number(value) || jsc_value_is_boolean(value)) {
+                        char* json = jsc_value_to_json(value, 0);
+                        arg = engine->toScriptValue(QString::fromUtf8(json));
+                        g_free(json);
+                    }
+                }
+                data->callback.call({ arg });
+            }
+            g_object_unref(value);
+        },
+        data);
+}
+
+// --- Отрисовка --------------------------------------------------------------
+
+void ArmWebView::geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry)
+{
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
+    const QSize size = newGeometry.size().toSize();
+    if (size.width() <= 0 || size.height() <= 0)
+        return;
+    m_size = size;
+    if (auto* view = wpeView()) {
+        if (auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view)))
+            wpe_toplevel_resize(toplevel, size.width(), size.height());
+    }
+}
+
+void ArmWebView::itemChange(ItemChange change, const ItemChangeData& data)
+{
+    QQuickItem::itemChange(change, data);
+    if (change == ItemVisibleHasChanged)
+        updateMapping();
+}
+
+void ArmWebView::hostScheduleUpdate()
+{
+    // Может вызываться из обработчиков GLib в главном потоке.
+    QMetaObject::invokeMethod(this, &QQuickItem::update, Qt::QueuedConnection);
+}
+
+void ArmWebView::hostSetCursor(const QCursor& cursor)
+{
+    setCursor(cursor);
+}
+
+QSGNode* ArmWebView::updatePaintNode(QSGNode* node, UpdatePaintNodeData*)
+{
+    auto* view = wpeView();
+    if (!view || !m_renderingInitialized || !m_active) {
+        delete node;
+        return nullptr;
+    }
+
+    auto* textureNode = static_cast<QSGSimpleTextureNode*>(node);
+    GErrorPtr error;
+    QSGTexture* texture = arm_view_qt_render_buffer_to_texture(view, m_size, error.out());
+    if (!texture)
+        return textureNode;
+
+    if (!textureNode) {
+        textureNode = new QSGSimpleTextureNode;
+        textureNode->setOwnsTexture(true);
+    }
+    textureNode->setTexture(texture);
+    textureNode->setRect(boundingRect());
+    QMetaObject::invokeMethod(this, &ArmWebView::didUpdateScene, Qt::QueuedConnection);
+    return textureNode;
+}
+
+void ArmWebView::didUpdateScene()
+{
+    if (auto* view = wpeView())
+        arm_view_qt_did_update_scene(view);
+}
+
+void ArmWebView::invalidateSceneGraph()
+{
+    // Вызывается в потоке отрисовки, когда Qt уничтожает GL-контекст.
+    if (auto* view = wpeView())
+        arm_view_qt_invalidate_rendering(view);
+    m_renderingInitialized = false;
+}
+
+void ArmWebView::updateToplevelState()
+{
+    auto* view = wpeView();
+    if (!view || !window())
+        return;
+    auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view));
+    if (!toplevel)
+        return;
+    uint32_t state = WPE_TOPLEVEL_STATE_NONE;
+    const auto states = window()->windowStates();
+    if (states & Qt::WindowMaximized)
+        state |= WPE_TOPLEVEL_STATE_MAXIMIZED;
+    if (states & Qt::WindowFullScreen)
+        state |= WPE_TOPLEVEL_STATE_FULLSCREEN;
+    if (window()->isActive() && m_active)
+        state |= WPE_TOPLEVEL_STATE_ACTIVE;
+    wpe_toplevel_state_changed(toplevel, static_cast<WPEToplevelState>(state));
+}
+
+bool ArmWebView::toplevelSetFullscreen(bool fullscreen)
+{
+    Q_EMIT fullscreenRequested(fullscreen);
+    return true;
+}
+
+// --- Ввод -------------------------------------------------------------------
+
+void ArmWebView::mousePressEvent(QMouseEvent* event)
+{
+    if (auto* view = wpeView()) {
+        forceActiveFocus(Qt::MouseFocusReason);
+        arm_view_qt_dispatch_mouse_press(view, event);
+    }
+}
+
+void ArmWebView::mouseMoveEvent(QMouseEvent* event)
+{
+    if (auto* view = wpeView())
+        arm_view_qt_dispatch_mouse_move(view, event);
+}
+
+void ArmWebView::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (auto* view = wpeView())
+        arm_view_qt_dispatch_mouse_release(view, event);
+}
+
+void ArmWebView::hoverEnterEvent(QHoverEvent* event)
+{
+    if (auto* view = wpeView())
+        arm_view_qt_dispatch_hover_enter(view, event);
+}
+
+void ArmWebView::hoverLeaveEvent(QHoverEvent* event)
+{
+    if (auto* view = wpeView())
+        arm_view_qt_dispatch_hover_leave(view, event);
+}
+
+void ArmWebView::hoverMoveEvent(QHoverEvent* event)
+{
+    if (auto* view = wpeView())
+        arm_view_qt_dispatch_hover_move(view, event);
+}
+
+void ArmWebView::wheelEvent(QWheelEvent* event)
+{
+    if (auto* view = wpeView())
+        arm_view_qt_dispatch_wheel(view, event);
+}
+
+void ArmWebView::keyPressEvent(QKeyEvent* event)
+{
+    if (auto* view = wpeView())
+        arm_view_qt_dispatch_key_press(view, event);
+}
+
+void ArmWebView::keyReleaseEvent(QKeyEvent* event)
+{
+    if (auto* view = wpeView())
+        arm_view_qt_dispatch_key_release(view, event);
+}
+
+void ArmWebView::touchEvent(QTouchEvent* event)
+{
+    if (auto* view = wpeView()) {
+        forceActiveFocus(Qt::MouseFocusReason);
+        arm_view_qt_dispatch_touch(view, event);
+    }
+}
+
+void ArmWebView::focusInEvent(QFocusEvent*)
+{
+    if (auto* view = wpeView())
+        wpe_view_focus_in(WPE_VIEW(view));
+}
+
+void ArmWebView::focusOutEvent(QFocusEvent*)
+{
+    if (auto* view = wpeView())
+        wpe_view_focus_out(WPE_VIEW(view));
+}
+
+// --- Сигналы WebKit ---------------------------------------------------------
+
+void ArmWebView::onNotifyUri(ArmWebView* self)
+{
+    Q_EMIT self->urlChanged();
+}
+
+void ArmWebView::onNotifyTitle(ArmWebView* self)
+{
+    Q_EMIT self->titleChanged();
+}
+
+void ArmWebView::onNotifyProgress(ArmWebView* self)
+{
+    Q_EMIT self->loadProgressChanged();
+}
+
+void ArmWebView::onNotifyLoading(ArmWebView* self)
+{
+    Q_EMIT self->loadingChanged();
+}
+
+void ArmWebView::onNotifyAudio(ArmWebView* self)
+{
+    Q_EMIT self->playingAudioChanged();
+}
+
+void ArmWebView::onNotifyMuted(ArmWebView* self)
+{
+    Q_EMIT self->mutedChanged();
+}
+
+void ArmWebView::onNotifyZoom(ArmWebView* self)
+{
+    Q_EMIT self->zoomFactorChanged();
+}
+
+void ArmWebView::onLoadChanged(WebKitWebView*, WebKitLoadEvent event, ArmWebView* self)
+{
+    if (event == WEBKIT_LOAD_COMMITTED || event == WEBKIT_LOAD_FINISHED)
+        Q_EMIT self->historyChanged();
+}
+
+gboolean ArmWebView::onLoadFailed(WebKitWebView*, WebKitLoadEvent, const char* uri, GError* error, ArmWebView* self)
+{
+    if (!g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED))
+        Q_EMIT self->loadFailed(QUrl(QString::fromUtf8(uri)), QString::fromUtf8(error->message));
+    return FALSE; // показать стандартную страницу ошибки WebKit
+}
+
+WebKitWebView* ArmWebView::onCreate(WebKitWebView* webView, WebKitNavigationAction*, ArmWebView* self)
+{
+    WebKitWebView* newView = WebEngine::instance()->createRelatedWebView(webView);
+    if (!newView)
+        return nullptr;
+    // Ссылкой владеет WebViewHandle, а затем ArmWebView новой вкладки.
+    auto* handle = new WebViewHandle(newView);
+    QQmlEngine::setObjectOwnership(handle, QQmlEngine::JavaScriptOwnership);
+    Q_EMIT self->newWindowRequested(handle);
+    return newView;
+}
+
+void ArmWebView::onReadyToShow(WebKitWebView*, ArmWebView* self)
+{
+    Q_EMIT self->readyToShow();
+}
+
+void ArmWebView::onClose(WebKitWebView*, ArmWebView* self)
+{
+    Q_EMIT self->closeRequested();
+}
+
+gboolean ArmWebView::onScriptDialog(WebKitWebView*, WebKitScriptDialog* dialog, ArmWebView* self)
+{
+    auto* request = new ScriptDialogRequest(dialog, self);
+    Q_EMIT self->scriptDialogRequested(request);
+    return TRUE;
+}
+
+gboolean ArmWebView::onFileChooser(WebKitWebView*, WebKitFileChooserRequest* request, ArmWebView* self)
+{
+    auto* wrapper = new FileChooserRequest(request, self);
+    Q_EMIT self->fileChooserRequested(wrapper);
+    return TRUE;
+}
+
+void ArmWebView::onMouseTargetChanged(WebKitWebView*, WebKitHitTestResult* hit, guint, ArmWebView* self)
+{
+    QString link;
+    if (webkit_hit_test_result_context_is_link(hit))
+        link = QString::fromUtf8(webkit_hit_test_result_get_link_uri(hit));
+    if (link != self->m_hoveredLink) {
+        self->m_hoveredLink = link;
+        Q_EMIT self->hoveredLinkChanged();
+    }
+}
+
+void ArmWebView::onWebProcessTerminated(WebKitWebView*, WebKitWebProcessTerminationReason reason, ArmWebView* self)
+{
+    QString text;
+    switch (reason) {
+    case WEBKIT_WEB_PROCESS_CRASHED:
+        text = QStringLiteral("crashed");
+        break;
+    case WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT:
+        text = QStringLiteral("memory-limit");
+        break;
+    case WEBKIT_WEB_PROCESS_TERMINATED_BY_API:
+        text = QStringLiteral("terminated");
+        break;
+    }
+    Q_EMIT self->webProcessTerminated(text);
+}
