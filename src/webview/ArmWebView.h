@@ -134,6 +134,10 @@ public Q_SLOTS:
     void stop();
     void loadHtml(const QString& html, const QUrl& baseUrl = QUrl());
     void runJavaScript(const QString& script, const QJSValue& callback = QJSValue());
+    // Команды правки: "Cut", "Copy", "Paste", "SelectAll", "Undo", "Redo".
+    void executeEditingCommand(const QString& command);
+    // Скачать адрес (ссылку, изображение) через менеджер загрузок.
+    void download(const QUrl& url);
 
 Q_SIGNALS:
     void urlChanged();
@@ -167,6 +171,9 @@ Q_SIGNALS:
     void webProcessReported(uint nsPid, quint64 startTime);
     // Изменилось состояние захвата камеры, микрофона или экрана.
     void capturingMediaChanged();
+    // Правый щелчок или клавиша меню. info: x, y, link, linkText, image,
+    // media, editable, selection.
+    void contextMenuRequested(const QVariantMap& info);
 
 protected:
     void componentComplete() override;
@@ -224,6 +231,7 @@ private:
     static void onMouseTargetChanged(WebKitWebView*, WebKitHitTestResult*, guint, ArmWebView*);
     static void onWebProcessTerminated(WebKitWebView*, WebKitWebProcessTerminationReason, ArmWebView*);
     static gboolean onDecidePolicy(WebKitWebView*, WebKitPolicyDecision*, WebKitPolicyDecisionType, ArmWebView*);
+    static gboolean onContextMenu(WebKitWebView*, WebKitContextMenu*, WebKitHitTestResult*, ArmWebView*);
     static gboolean onUserMessage(WebKitWebView*, WebKitUserMessage*, ArmWebView*);
     static void onNotifyCapture(ArmWebView*);
 
@@ -234,6 +242,7 @@ private:
     QString m_pendingHtml;
     QUrl m_pendingBaseUrl;
     QString m_hoveredLink;
+    QPointF m_lastPressPos { -1, -1 };
     bool m_active = true;
     bool m_componentComplete = false;
     bool m_renderingInitialized = false;

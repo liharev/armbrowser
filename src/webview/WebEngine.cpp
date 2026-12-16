@@ -3,6 +3,7 @@
 
 #include "ArmDisplayQt.h"
 #include "adblock/AdBlocker.h"
+#include "browser/DownloadModel.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -45,6 +46,11 @@ WebEngine::WebEngine()
     webkit_cookie_manager_set_accept_policy(webkit_network_session_get_cookie_manager(m_session.get()),
         WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
     webkit_network_session_set_itp_enabled(m_session.get(), TRUE);
+    // Все загрузки (по ссылке, из контекстного меню, Content-Disposition)
+    // проходят через сессию.
+    g_signal_connect(m_session.get(), "download-started", G_CALLBACK(+[](WebKitNetworkSession*, WebKitDownload* download, gpointer) {
+        DownloadModel::instance()->add(download);
+    }), nullptr);
 
     m_context = GRef<WebKitWebContext>::adopt(webkit_web_context_new());
     webkit_web_context_set_cache_model(m_context.get(), WEBKIT_CACHE_MODEL_WEB_BROWSER);

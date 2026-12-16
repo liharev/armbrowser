@@ -18,6 +18,8 @@ public:
     Q_INVOKABLE QUrl fromUserInput(const QString& input) const;
     // Короткая форма адреса для показа в строке (без https://, без завершающего /).
     Q_INVOKABLE QString displayString(const QUrl& url) const;
+    // Копирование текста (адреса ссылки, изображения) в буфер обмена.
+    Q_INVOKABLE void copyToClipboard(const QString& text) const;
 
     QString searchTemplate() const { return m_searchTemplate; }
     void setSearchTemplate(const QString&);

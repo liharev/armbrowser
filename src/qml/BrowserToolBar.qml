@@ -114,6 +114,8 @@ QQC2.ToolBar {
             }
         }
 
+        DownloadsButton {}
+
         // Загрузка ресурсов, выделенных браузеру: всегда на виду, рядом с меню.
         ResourceIndicator {
             id: resourceIndicator

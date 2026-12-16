@@ -15,6 +15,8 @@ qt_add_qml_module(armbrowser
         qml/ScriptDialog.qml
         qml/ResourceIndicator.qml
         qml/AdmissionMessage.qml
+        qml/PageContextMenu.qml
+        qml/DownloadsButton.qml
     SOURCES
         webview/GRef.h
         webview/ArmDisplayQt.h webview/ArmDisplayQt.cpp
@@ -23,6 +25,7 @@ qt_add_qml_module(armbrowser
         webview/WebEngine.h webview/WebEngine.cpp
         browser/TabModel.h browser/TabModel.cpp
         browser/UrlUtils.h browser/UrlUtils.cpp
+        browser/DownloadModel.h browser/DownloadModel.cpp
         resources/CgroupScope.h resources/CgroupScope.cpp
         resources/ResourceManager.h resources/ResourceManager.cpp
         adblock/FilterConverter.h adblock/FilterConverter.cpp

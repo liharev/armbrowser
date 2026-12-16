@@ -326,6 +326,7 @@ void ArmWebView::connectSignals()
     g_signal_connect(wv, "web-process-terminated", G_CALLBACK(onWebProcessTerminated), this);
     g_signal_connect(wv, "user-message-received", G_CALLBACK(onUserMessage), this);
     g_signal_connect(wv, "decide-policy", G_CALLBACK(onDecidePolicy), this);
+    g_signal_connect(wv, "context-menu", G_CALLBACK(onContextMenu), this);
     g_signal_connect_swapped(wv, "notify::camera-capture-state", G_CALLBACK(onNotifyCapture), this);
     g_signal_connect_swapped(wv, "notify::microphone-capture-state", G_CALLBACK(onNotifyCapture), this);
     g_signal_connect_swapped(wv, "notify::display-capture-state", G_CALLBACK(onNotifyCapture), this);
@@ -629,6 +630,7 @@ bool ArmWebView::toplevelSetFullscreen(bool fullscreen)
 
 void ArmWebView::mousePressEvent(QMouseEvent* event)
 {
+    m_lastPressPos = event->position();
     if (auto* view = wpeView()) {
         forceActiveFocus(Qt::MouseFocusReason);
         arm_view_qt_dispatch_mouse_press(view, event);
@@ -861,5 +863,52 @@ gboolean ArmWebView::onDecidePolicy(WebKitWebView*, WebKitPolicyDecision* decisi
     webkit_policy_decision_ignore(decision);
     // Как в других браузерах: в фоне, а с Shift — сразу на переднем плане.
     Q_EMIT self->openInNewTabRequested(url, !(modifiers & WPE_MODIFIER_KEYBOARD_SHIFT));
+    return TRUE;
+}
+
+void ArmWebView::executeEditingCommand(const QString& command)
+{
+    if (!m_webView)
+        return;
+    static const QHash<QString, const char*> commands {
+        { QStringLiteral("Cut"), WEBKIT_EDITING_COMMAND_CUT },
+        { QStringLiteral("Copy"), WEBKIT_EDITING_COMMAND_COPY },
+        { QStringLiteral("Paste"), WEBKIT_EDITING_COMMAND_PASTE },
+        { QStringLiteral("SelectAll"), WEBKIT_EDITING_COMMAND_SELECT_ALL },
+        { QStringLiteral("Undo"), WEBKIT_EDITING_COMMAND_UNDO },
+        { QStringLiteral("Redo"), WEBKIT_EDITING_COMMAND_REDO },
+    };
+    if (const char* name = commands.value(command))
+        webkit_web_view_execute_editing_command(m_webView.get(), name);
+}
+
+void ArmWebView::download(const QUrl& url)
+{
+    if (!m_webView || url.isEmpty())
+        return;
+    // Загрузку подхватывает DownloadModel через сигнал сетевой сессии.
+    GRef<WebKitDownload> download = GRef<WebKitDownload>::adopt(
+        webkit_web_view_download_uri(m_webView.get(), url.toString(QUrl::FullyEncoded).toUtf8().constData()));
+}
+
+gboolean ArmWebView::onContextMenu(WebKitWebView*, WebKitContextMenu*, WebKitHitTestResult* hit, ArmWebView* self)
+{
+    // Меню рисует QML (Kirigami), стандартное меню WebKit не показываем.
+    QPointF pos = self->m_lastPressPos;
+    if (pos.x() < 0 || !self->contains(pos))
+        pos = QPointF(self->width() / 2, self->height() / 3);
+    auto str = [](const char* s) { return s ? QString::fromUtf8(s) : QString(); };
+    QVariantMap info {
+        { QStringLiteral("x"), pos.x() },
+        { QStringLiteral("y"), pos.y() },
+        { QStringLiteral("link"), webkit_hit_test_result_context_is_link(hit) ? str(webkit_hit_test_result_get_link_uri(hit)) : QString() },
+        { QStringLiteral("linkText"), str(webkit_hit_test_result_get_link_label(hit)) },
+        { QStringLiteral("image"), webkit_hit_test_result_context_is_image(hit) ? str(webkit_hit_test_result_get_image_uri(hit)) : QString() },
+        { QStringLiteral("media"), webkit_hit_test_result_context_is_media(hit) ? str(webkit_hit_test_result_get_media_uri(hit)) : QString() },
+        { QStringLiteral("editable"), bool(webkit_hit_test_result_context_is_editable(hit)) },
+        { QStringLiteral("selection"), bool(webkit_hit_test_result_context_is_selection(hit)) },
+    };
+    self->m_lastPressPos = QPointF(-1, -1);
+    Q_EMIT self->contextMenuRequested(info);
     return TRUE;
 }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "UrlUtils.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
+
 #include <QHostAddress>
 #include <QRegularExpression>
 
@@ -79,4 +82,9 @@ QString UrlUtils::displayString(const QUrl& url) const
     if (s.endsWith(QLatin1Char('/')) && url.path() == QLatin1String("/") && url.query().isEmpty())
         s.chop(1);
     return s;
+}
+
+void UrlUtils::copyToClipboard(const QString& text) const
+{
+    QGuiApplication::clipboard()->setText(text);
 }

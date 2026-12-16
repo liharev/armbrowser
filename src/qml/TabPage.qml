@@ -72,6 +72,14 @@ Item {
                 dialog.open();
             }
             onWebProcessTerminated: reason => crashMessage.show(reason)
+            onContextMenuRequested: info => contextMenu.show(info)
+
+            PageContextMenu {
+                id: contextMenu
+                view: web
+                appWindow: page.appWindow
+                tabIndex: page.index
+            }
         }
     }
 
