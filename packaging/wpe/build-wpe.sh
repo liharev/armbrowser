@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Сборка WPE WebKit для armbrowser и упаковка в .deb.
+#
+# Запускается внутри контейнера ubuntu:26.04 (arm64) — так бинарники совпадают
+# по ABI с Armbian/Ubuntu 26.04 на Radxa ROCK 5T.
+#
+# Движок ставится в отдельный префикс /opt/armbrowser/wpe, чтобы не
+# конфликтовать с системными пакетами WebKit.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=version.env
+source "$HERE/version.env"
+
+WORK="${WORK:-$PWD/_wpe}"
+PREFIX=/opt/armbrowser/wpe
+JOBS="${JOBS:-$(nproc)}"
+PKG_NAME=armbrowser-wpewebkit
+PKG_VERSION="${WPE_VERSION}-${PKG_REVISION}"
+
+log() { printf '\n=== %s [%s]\n' "$*" "$(date -u +%H:%M:%S)"; }
+
+install_deps() {
+    log "Установка зависимостей сборки"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        ca-certificates curl xz-utils file dpkg-dev ccache \
+        cmake ninja-build clang lld gperf ruby unifdef perl python3 pkgconf \
+        libglib2.0-dev libsoup-3.0-dev libicu-dev libharfbuzz-dev \
+        libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libwebp-dev \
+        libavif-dev libjxl-dev libwoff-dev liblcms2-dev libxml2-dev \
+        libxslt1-dev libsqlite3-dev libepoxy-dev libgbm-dev libdrm-dev \
+        libxkbcommon-dev libtasn1-6-dev libgcrypt20-dev libsystemd-dev \
+        libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+        libgstreamer-plugins-bad1.0-dev libhyphen-dev libenchant-2-dev \
+        libatk1.0-dev libatk-bridge2.0-dev libsysprof-capture-4-dev \
+        libseccomp-dev bubblewrap xdg-dbus-proxy libexpat1-dev zlib1g-dev \
+        libbrotli-dev libzstd-dev
+}
+
+fetch_source() {
+    log "Загрузка исходников WPE WebKit ${WPE_VERSION}"
+    mkdir -p "$WORK"
+    cd "$WORK"
+    local tarball="wpewebkit-${WPE_VERSION}.tar.xz"
+    if [ ! -f "$tarball" ]; then
+        curl -fsSLO "https://wpewebkit.org/releases/${tarball}"
+    fi
+    echo "${WPE_SHA256}  ${tarball}" | sha256sum -c -
+    rm -rf "wpewebkit-${WPE_VERSION}"
+    tar xf "$tarball"
+}
+
+configure_and_build() {
+    log "Конфигурация"
+    cd "$WORK"
+    export CC=clang CXX=clang++
+    export CCACHE_DIR="${CCACHE_DIR:-$WORK/ccache}"
+    export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-5G}"
+    # Без отладочной информации: она в разы увеличивает объём и время сборки.
+    cmake -S "wpewebkit-${WPE_VERSION}" -B build -G Ninja \
+        -DPORT=WPE \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -g0" \
+        -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -g0" \
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+        -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" \
+        -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+        -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_INSTALL_RPATH="$PREFIX/lib" \
+        -DENABLE_WPE_PLATFORM=ON \
+        -DENABLE_WPE_LEGACY_API=OFF \
+        -DENABLE_WPE_QT_API=OFF \
+        -DENABLE_WPE_PLATFORM_DRM=OFF \
+        -DENABLE_WPE_PLATFORM_WAYLAND=OFF \
+        -DENABLE_WPE_PLATFORM_HEADLESS=OFF \
+        -DENABLE_BUBBLEWRAP_SANDBOX=ON \
+        -DENABLE_DOCUMENTATION=OFF \
+        -DENABLE_INTROSPECTION=OFF \
+        -DENABLE_WEBDRIVER=OFF \
+        -DENABLE_SPEECH_SYNTHESIS=OFF \
+        -DENABLE_MINIBROWSER=OFF \
+        -DENABLE_API_TESTS=OFF \
+        -DUSE_LIBBACKTRACE=OFF
+
+    log "Сборка (-j${JOBS})"
+    ccache -z || true
+    ninja -C build -j "$JOBS"
+    ccache -s || true
+}
+
+package() {
+    log "Упаковка ${PKG_NAME}_${PKG_VERSION}_arm64.deb"
+    cd "$WORK"
+    local root="$WORK/pkgroot"
+    rm -rf "$root"
+    DESTDIR="$root" ninja -C build install
+
+    # Убираем то, что приложению не нужно в рантайме.
+    find "$root" -name '*.la' -delete
+    find "$root$PREFIX/lib" -name '*.so*' -type f -exec strip --strip-unneeded {} + || true
+    find "$root$PREFIX/libexec" -type f -perm -u+x -exec strip --strip-unneeded {} + 2>/dev/null || true
+
+    # Зависимости вычисляем по реально слинкованным библиотекам.
+    local shlib="$WORK/shlibdeps"
+    rm -rf "$shlib"
+    mkdir -p "$shlib/debian"
+    printf 'Source: %s\n\nPackage: %s\nArchitecture: arm64\n' "$PKG_NAME" "$PKG_NAME" > "$shlib/debian/control"
+    local bins
+    bins=$(find "$root$PREFIX" -type f \( -name '*.so*' -o -perm -u+x \) -exec sh -c 'file -b "$1" | grep -q ELF && echo "$1"' _ {} \;)
+    # shellcheck disable=SC2086
+    local depends
+    depends=$(cd "$shlib" && dpkg-shlibdeps -O -l"$root$PREFIX/lib" --ignore-missing-info $bins 2>/dev/null \
+        | sed -n 's/^shlibs:Depends=//p')
+
+    mkdir -p "$root/DEBIAN"
+    local size
+    size=$(du -sk "$root$PREFIX" | cut -f1)
+    cat > "$root/DEBIAN/control" <<EOF
+Package: ${PKG_NAME}
+Version: ${PKG_VERSION}
+Architecture: arm64
+Maintainer: armbrowser
+Installed-Size: ${size}
+Depends: ${depends}, bubblewrap, xdg-dbus-proxy, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
+Recommends: gstreamer1.0-plugins-bad, gstreamer1.0-libav
+Section: web
+Priority: optional
+Description: WPE WebKit ${WPE_VERSION} for armbrowser
+ Web engine built for the armbrowser web browser (Radxa ROCK 5T, RK3588).
+ Installed into ${PREFIX}; does not conflict with system WebKit packages.
+EOF
+    mkdir -p "$WORK/out"
+    dpkg-deb --root-owner-group -Zxz --build "$root" "$WORK/out/${PKG_NAME}_${PKG_VERSION}_arm64.deb"
+    ls -la "$WORK/out"
+}
+
+case "${1:-all}" in
+    deps) install_deps ;;
+    fetch) fetch_source ;;
+    build) configure_and_build ;;
+    package) package ;;
+    all) install_deps; fetch_source; configure_and_build; package ;;
+    *) echo "usage: $0 [deps|fetch|build|package|all]" >&2; exit 2 ;;
+esac

@@ -1,0 +1,71 @@
+name: WPE WebKit (arm64 .deb)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'packaging/wpe/**'
+      - '.github/workflows/wpe.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wpe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    container: ubuntu:26.04
+    timeout-minutes: 355
+    env:
+      WORK: /__w/_wpe
+      CCACHE_DIR: /__w/_wpe/ccache
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPRESS: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Версия движка
+        id: ver
+        run: |
+          . packaging/wpe/version.env
+          echo "version=$WPE_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Зависимости
+        run: bash packaging/wpe/build-wpe.sh deps
+
+      - name: Восстановить ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: /__w/_wpe/ccache
+          key: ccache-wpe-${{ steps.ver.outputs.version }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-wpe-${{ steps.ver.outputs.version }}-
+            ccache-wpe-
+
+      - name: Исходники
+        run: bash packaging/wpe/build-wpe.sh fetch
+
+      - name: Сборка
+        # Ограничение шага меньше лимита задачи, чтобы ccache успел
+        # сохраниться: следующий запуск продолжит с того же места.
+        timeout-minutes: 320
+        run: bash packaging/wpe/build-wpe.sh build
+
+      - name: Сохранить ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /__w/_wpe/ccache
+          key: ccache-wpe-${{ steps.ver.outputs.version }}-${{ github.run_id }}
+
+      - name: Пакет
+        run: bash packaging/wpe/build-wpe.sh package
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: armbrowser-wpewebkit-${{ steps.ver.outputs.version }}-arm64
+          path: /__w/_wpe/out/*.deb
+          retention-days: 30
