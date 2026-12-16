@@ -15,6 +15,7 @@ class WebViewHandle;
 class TabModel : public QAbstractListModel {
     Q_OBJECT
     QML_ELEMENT
+    Q_MOC_INCLUDE("webview/ArmWebView.h")
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(int currentIndex READ currentIndex WRITE setCurrentIndex NOTIFY currentIndexChanged)
     Q_PROPERTY(ArmWebView* currentView READ currentView NOTIFY currentViewChanged)

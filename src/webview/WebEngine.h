@@ -7,8 +7,8 @@
 #include <wpe/webkit.h>
 
 // Общие для всех вкладок объекты движка: дисплей WPE, контекст, сетевая
-// сессия (cookies, кэш), настройки и менеджер пользовательского контента
-// (сюда подключаются фильтры блокировщика).
+// сессия (cookies, кэш) и настройки. Менеджер пользовательского контента у
+// каждой вкладки свой (см. AdBlocker).
 class WebEngine : public QObject {
     Q_OBJECT
 public:
@@ -24,6 +24,9 @@ public:
     WebKitNetworkSession* networkSession() const { return m_session.get(); }
     WebKitWebContext* webContext() const { return m_context.get(); }
     WebKitSettings* settings() const { return m_settings.get(); }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     WebEngine();

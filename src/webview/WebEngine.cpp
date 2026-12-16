@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QEvent>
 #include <QFileInfo>
 #include <QFont>
 #include <QGuiApplication>
@@ -83,8 +84,16 @@ WPEDisplay* WebEngine::display()
     connect(hints, &QStyleHints::colorSchemeChanged, this, &WebEngine::applySystemSettings);
     connect(hints, &QStyleHints::cursorFlashTimeChanged, this, &WebEngine::applySystemSettings);
     connect(hints, &QStyleHints::mouseDoubleClickIntervalChanged, this, &WebEngine::applySystemSettings);
-    connect(qGuiApp, &QGuiApplication::fontChanged, this, &WebEngine::applySystemSettings);
+    // Смена шрифта приложения приходит событием (сигнал fontChanged устарел).
+    qGuiApp->installEventFilter(this);
     return m_display.get();
+}
+
+bool WebEngine::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == qGuiApp && event->type() == QEvent::ApplicationFontChange)
+        applySystemSettings();
+    return QObject::eventFilter(watched, event);
 }
 
 void WebEngine::applySystemSettings()
