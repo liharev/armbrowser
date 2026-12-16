@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "resources/ResourceManager.h"
+
 #include <KAboutData>
 #include <KLocalizedContext>
 #include <KLocalizedString>
@@ -30,6 +32,10 @@ int main(int argc, char* argv[])
     about.setDesktopFileName(QStringLiteral("org.armbrowser.ArmBrowser"));
     KAboutData::setApplicationData(about);
     QGuiApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("internet-web-browser")));
+
+    // Браузер переезжает в собственную cgroup до запуска процессов WebKit,
+    // чтобы все они унаследовали лимиты.
+    ResourceManager::instance()->initialize();
 
     // Стиль Plasma: цвета, шрифты и тема берутся из настроек KDE.
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))

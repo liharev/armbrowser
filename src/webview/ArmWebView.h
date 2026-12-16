@@ -98,6 +98,7 @@ class ArmWebView : public QQuickItem, public ArmViewHost, public ArmToplevelClie
     Q_PROPERTY(bool active READ isActive WRITE setActive NOTIFY activeChanged)
     Q_PROPERTY(WebViewHandle* adopt READ adoptHandle WRITE setAdoptHandle)
     Q_PROPERTY(bool webViewReady READ webViewReady NOTIFY webViewReadyChanged)
+    Q_PROPERTY(bool capturingMedia READ isCapturingMedia NOTIFY capturingMediaChanged)
 
 public:
     explicit ArmWebView(QQuickItem* parent = nullptr);
@@ -112,6 +113,7 @@ public:
     bool canGoForward() const;
     bool isPlayingAudio() const;
     bool isMuted() const;
+    bool isCapturingMedia() const;
     void setMuted(bool);
     QString hoveredLink() const { return m_hoveredLink; }
     double zoomFactor() const;
@@ -149,6 +151,9 @@ Q_SIGNALS:
     void loadFailed(const QUrl& url, const QString& message);
     // Страница открыла новое окно (window.open, target=_blank).
     void newWindowRequested(WebViewHandle* handle);
+    // Ссылка открыта средней кнопкой или с Ctrl: адрес для новой вкладки.
+    // Вкладка создаётся отдельно, через проверку бюджета ресурсов.
+    void openInNewTabRequested(const QUrl& url, bool background);
     // Новое окно готово к показу (WebKit::ready-to-show).
     void readyToShow();
     void closeRequested();
@@ -157,6 +162,11 @@ Q_SIGNALS:
     void fileChooserRequested(FileChooserRequest* request);
     // Процесс страницы завершился (сбой или превышен лимит памяти).
     void webProcessTerminated(const QString& reason);
+    // Расширение веб-процесса сообщило свой PID (внутри пространства имён
+    // песочницы) и время запуска; по ним ResourceManager находит процесс.
+    void webProcessReported(uint nsPid, quint64 startTime);
+    // Изменилось состояние захвата камеры, микрофона или экрана.
+    void capturingMediaChanged();
 
 protected:
     void componentComplete() override;
@@ -213,6 +223,9 @@ private:
     static gboolean onFileChooser(WebKitWebView*, WebKitFileChooserRequest*, ArmWebView*);
     static void onMouseTargetChanged(WebKitWebView*, WebKitHitTestResult*, guint, ArmWebView*);
     static void onWebProcessTerminated(WebKitWebView*, WebKitWebProcessTerminationReason, ArmWebView*);
+    static gboolean onDecidePolicy(WebKitWebView*, WebKitPolicyDecision*, WebKitPolicyDecisionType, ArmWebView*);
+    static gboolean onUserMessage(WebKitWebView*, WebKitUserMessage*, ArmWebView*);
+    static void onNotifyCapture(ArmWebView*);
 
     GRef<WebKitWebView> m_webView;
     QPointer<WebViewHandle> m_adopt;

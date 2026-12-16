@@ -58,6 +58,8 @@ Item {
             onPlayingAudioChanged: pushState()
 
             onNewWindowRequested: handle => page.tabs.openAdoptedTab(handle, false, page.index)
+            onOpenInNewTabRequested: (url, background) => page.appWindow.requestTab(url, background, page.index)
+            onWebProcessReported: (nsPid, startTime) => Resources.registerTabProcess(page.uid, nsPid, startTime)
             onCloseRequested: page.tabs.closeTab(page.index)
             onFullscreenRequested: fullscreen => page.appWindow.setContentFullscreen(fullscreen)
 

@@ -13,6 +13,10 @@ QQC2.ToolBar {
     required property var appWindow
     readonly property ArmWebView view: tabs.currentView
 
+    function showResources() {
+        resourceIndicator.clicked();
+    }
+
     function focusAddress() {
         address.forceActiveFocus(Qt.ShortcutFocusReason);
         address.selectAll();
@@ -89,7 +93,7 @@ QQC2.ToolBar {
                 if (bar.view)
                     bar.view.url = target;
                 else
-                    bar.tabs.openTab(target, false, bar.tabs.currentIndex);
+                    bar.appWindow.requestTab(target, false, bar.tabs.currentIndex);
                 bar.view && bar.view.forceActiveFocus();
             }
             Keys.onEscapePressed: {
@@ -110,10 +114,10 @@ QQC2.ToolBar {
             }
         }
 
-        // Место для индикатора ресурсов браузера (этап менеджера ресурсов).
-        Item {
-            id: resourceIndicatorSlot
-            Layout.preferredWidth: 0
+        // Загрузка ресурсов, выделенных браузеру: всегда на виду, рядом с меню.
+        ResourceIndicator {
+            id: resourceIndicator
+            tabs: bar.tabs
         }
 
         QQC2.ToolButton {

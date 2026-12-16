@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(armbrowser VERSION 0.1.0 LANGUAGES CXX)
+project(armbrowser VERSION 0.1.0 LANGUAGES C CXX)
 
 set(QT_MIN_VERSION 6.8)
 set(KF_MIN_VERSION 6.10)
@@ -17,7 +17,7 @@ include(FeatureSummary)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Gui GuiPrivate Qml Quick QuickControls2 Widgets OpenGL)
+find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core DBus Gui GuiPrivate Qml Quick QuickControls2 Widgets OpenGL)
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS CoreAddons I18n Config Kirigami)
 
 # Движок собирается отдельно (packaging/wpe) и ставится в /opt/armbrowser/wpe.
@@ -27,6 +27,7 @@ set(ENV{PKG_CONFIG_PATH} "${ARMBROWSER_WPE_PREFIX}/lib/pkgconfig:$ENV{PKG_CONFIG
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WPE REQUIRED IMPORTED_TARGET wpe-webkit-2.0 wpe-platform-2.0)
 pkg_check_modules(EPOXY REQUIRED IMPORTED_TARGET epoxy)
+pkg_check_modules(WPE_EXTENSION REQUIRED IMPORTED_TARGET wpe-web-process-extension-2.0)
 
 add_subdirectory(src)
 

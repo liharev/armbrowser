@@ -28,15 +28,33 @@ Kirigami.AbstractApplicationWindow {
     TabModel {
         id: tabModel
         onLastTabClosed: root.close()
+        Component.onCompleted: Resources.tabModel = tabModel
     }
 
-    function openUrl(url, background) {
-        return tabModel.openTab(url, background === true, tabModel.currentIndex);
+    Connections {
+        target: Resources
+        function onBudgetExceeded() {
+            budgetMessage.visible = true;
+        }
+    }
+
+    // Все новые вкладки открываются через проверку бюджета ресурсов: если
+    // вкладка не помещается, вместо неё показывается сообщение с выбором.
+    // Исключение — окна, открытые самой страницей (window.open): движок
+    // создаёт их сразу, в процессе открывшей страницы.
+    function requestTab(url, background, afterIndex) {
+        const check = Resources.checkNewTab(url);
+        if (check.allowed) {
+            tabModel.openTab(url, background, afterIndex);
+            return true;
+        }
+        admission.ask({ url: url, background: background, afterIndex: afterIndex }, check);
+        return false;
     }
 
     function newTab() {
-        tabModel.openTab("about:blank", false, tabModel.count - 1);
-        toolBar.focusAddress();
+        if (requestTab("about:blank", false, tabModel.count - 1))
+            toolBar.focusAddress();
     }
 
     function closeCurrentTab() {
@@ -75,6 +93,32 @@ Kirigami.AbstractApplicationWindow {
             Layout.fillWidth: true
             tabs: tabModel
             appWindow: root
+        }
+
+        AdmissionMessage {
+            id: admission
+            Layout.fillWidth: true
+            tabs: tabModel
+        }
+
+        Kirigami.InlineMessage {
+            id: budgetMessage
+            Layout.fillWidth: true
+            visible: false
+            type: Kirigami.MessageType.Error
+            position: Kirigami.InlineMessage.Position.Header
+            showCloseButton: true
+            text: i18nc("@info", "Текущему сайту не хватает памяти, выделенной браузеру, а фоновых вкладок для выгрузки не осталось. Сайт может работать медленно.")
+            actions: [
+                Kirigami.Action {
+                    icon.name: "configure"
+                    text: i18nc("@action:button", "Изменить предел памяти")
+                    onTriggered: {
+                        budgetMessage.visible = false;
+                        toolBar.showResources();
+                    }
+                }
+            ]
         }
 
         Kirigami.Separator {
@@ -144,8 +188,15 @@ Kirigami.AbstractApplicationWindow {
             tabModel.openTab("about:blank", false, -1);
             toolBar.focusAddress();
         } else {
-            for (let i = 0; i < startUrls.length; ++i)
-                tabModel.openTab(startUrls[i], i > 0, tabModel.count - 1);
+            // Первый адрес открывается сразу, остальные — если помещаются в
+            // бюджет, иначе вкладкой без страницы (загрузится при открытии).
+            tabModel.openTab(startUrls[0], false, -1);
+            for (let i = 1; i < startUrls.length; ++i) {
+                if (Resources.checkNewTab(startUrls[i]).allowed)
+                    tabModel.openTab(startUrls[i], true, tabModel.count - 1);
+                else
+                    tabModel.openUnloadedTab(startUrls[i], tabModel.count - 1);
+            }
         }
     }
 }

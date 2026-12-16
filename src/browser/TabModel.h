@@ -46,6 +46,8 @@ public:
     // Возвращает индекс новой вкладки.
     Q_INVOKABLE int openTab(const QUrl& url, bool background = false, int afterIndex = -1);
     Q_INVOKABLE int openAdoptedTab(WebViewHandle* handle, bool background, int afterIndex);
+    // Вкладка без страницы: загрузится, когда её откроют.
+    Q_INVOKABLE int openUnloadedTab(const QUrl& url, int afterIndex = -1);
     Q_INVOKABLE void closeTab(int index);
     Q_INVOKABLE void moveTab(int from, int to);
 
@@ -58,13 +60,6 @@ public:
     Q_INVOKABLE ArmWebView* viewAt(int index) const;
     Q_INVOKABLE int indexOfUid(int uid) const;
 
-Q_SIGNALS:
-    void countChanged();
-    void currentIndexChanged();
-    void currentViewChanged();
-    void lastTabClosed();
-
-private:
     struct Tab {
         int uid;
         QString title;
@@ -77,7 +72,19 @@ private:
         bool unloaded = false;
         QDateTime lastActive;
     };
+    const Tab& tab(int index) const { return m_tabs.at(index); }
 
+Q_SIGNALS:
+    void countChanged();
+    void currentIndexChanged();
+    void currentViewChanged();
+    void lastTabClosed();
+    // Страница вкладки сейчас будет уничтожена (закрытие или выгрузка).
+    void tabAboutToRelease(int uid);
+    // Вкладка сейчас станет активной.
+    void tabAboutToActivate(int uid);
+
+private:
     int insertTab(Tab&& tab, bool background, int afterIndex);
 
     QList<Tab> m_tabs;

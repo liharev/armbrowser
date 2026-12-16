@@ -61,6 +61,7 @@ void TabModel::setCurrentIndex(int index)
 {
     if (index < 0 || index >= m_tabs.size() || index == m_current)
         return;
+    Q_EMIT tabAboutToActivate(m_tabs.at(index).uid);
     if (m_current >= 0 && m_current < m_tabs.size())
         m_tabs[m_current].lastActive = QDateTime::currentDateTimeUtc();
     m_current = index;
@@ -105,6 +106,16 @@ int TabModel::openTab(const QUrl& url, bool background, int afterIndex)
     return insertTab(std::move(tab), background, afterIndex);
 }
 
+int TabModel::openUnloadedTab(const QUrl& url, int afterIndex)
+{
+    Tab tab;
+    tab.uid = m_nextUid++;
+    tab.url = url;
+    tab.initialUrl = url;
+    tab.unloaded = true;
+    return insertTab(std::move(tab), true, afterIndex);
+}
+
 int TabModel::openAdoptedTab(WebViewHandle* handle, bool background, int afterIndex)
 {
     Tab tab;
@@ -118,6 +129,7 @@ void TabModel::closeTab(int index)
     if (index < 0 || index >= m_tabs.size())
         return;
     const bool wasCurrent = index == m_current;
+    Q_EMIT tabAboutToRelease(m_tabs.at(index).uid);
     beginRemoveRows(QModelIndex(), index, index);
     m_tabs.removeAt(index);
     endRemoveRows();
@@ -221,6 +233,8 @@ void TabModel::setUnloaded(int index, bool unloaded)
     Tab& tab = m_tabs[index];
     if (tab.unloaded == unloaded)
         return;
+    if (unloaded)
+        Q_EMIT tabAboutToRelease(tab.uid);
     tab.unloaded = unloaded;
     if (!unloaded)
         tab.initialUrl = tab.url; // страница загрузится заново по последнему адресу

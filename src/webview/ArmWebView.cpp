@@ -323,6 +323,11 @@ void ArmWebView::connectSignals()
     g_signal_connect(wv, "run-file-chooser", G_CALLBACK(onFileChooser), this);
     g_signal_connect(wv, "mouse-target-changed", G_CALLBACK(onMouseTargetChanged), this);
     g_signal_connect(wv, "web-process-terminated", G_CALLBACK(onWebProcessTerminated), this);
+    g_signal_connect(wv, "user-message-received", G_CALLBACK(onUserMessage), this);
+    g_signal_connect(wv, "decide-policy", G_CALLBACK(onDecidePolicy), this);
+    g_signal_connect_swapped(wv, "notify::camera-capture-state", G_CALLBACK(onNotifyCapture), this);
+    g_signal_connect_swapped(wv, "notify::microphone-capture-state", G_CALLBACK(onNotifyCapture), this);
+    g_signal_connect_swapped(wv, "notify::display-capture-state", G_CALLBACK(onNotifyCapture), this);
 }
 
 // --- Свойства ---------------------------------------------------------------
@@ -377,6 +382,16 @@ bool ArmWebView::isPlayingAudio() const
 bool ArmWebView::isMuted() const
 {
     return m_webView && webkit_web_view_get_is_muted(m_webView.get());
+}
+
+bool ArmWebView::isCapturingMedia() const
+{
+    if (!m_webView)
+        return false;
+    auto* wv = m_webView.get();
+    return webkit_web_view_get_camera_capture_state(wv) != WEBKIT_MEDIA_CAPTURE_STATE_NONE
+        || webkit_web_view_get_microphone_capture_state(wv) != WEBKIT_MEDIA_CAPTURE_STATE_NONE
+        || webkit_web_view_get_display_capture_state(wv) != WEBKIT_MEDIA_CAPTURE_STATE_NONE;
 }
 
 void ArmWebView::setMuted(bool muted)
@@ -799,4 +814,44 @@ void ArmWebView::onWebProcessTerminated(WebKitWebView*, WebKitWebProcessTerminat
         break;
     }
     Q_EMIT self->webProcessTerminated(text);
+}
+
+gboolean ArmWebView::onUserMessage(WebKitWebView*, WebKitUserMessage* message, ArmWebView* self)
+{
+    if (g_strcmp0(webkit_user_message_get_name(message), "armbrowser:process") != 0)
+        return FALSE;
+    GVariant* params = webkit_user_message_get_parameters(message);
+    if (!params || !g_variant_is_of_type(params, G_VARIANT_TYPE("(ut)")))
+        return TRUE;
+    guint32 pid = 0;
+    guint64 start = 0;
+    g_variant_get(params, "(ut)", &pid, &start);
+    Q_EMIT self->webProcessReported(pid, start);
+    return TRUE;
+}
+
+void ArmWebView::onNotifyCapture(ArmWebView* self)
+{
+    Q_EMIT self->capturingMediaChanged();
+}
+
+gboolean ArmWebView::onDecidePolicy(WebKitWebView*, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, ArmWebView* self)
+{
+    if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION)
+        return FALSE;
+    auto* navigation = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
+    WebKitNavigationAction* action = webkit_navigation_policy_decision_get_navigation_action(navigation);
+    if (webkit_navigation_action_get_navigation_type(action) != WEBKIT_NAVIGATION_TYPE_LINK_CLICKED)
+        return FALSE;
+    const guint button = webkit_navigation_action_get_mouse_button(action);
+    const guint modifiers = webkit_navigation_action_get_modifiers(action);
+    const bool ctrl = modifiers & WPE_MODIFIER_KEYBOARD_CONTROL;
+    if (button != 2 && !(button == 1 && ctrl))
+        return FALSE;
+    WebKitURIRequest* request = webkit_navigation_action_get_request(action);
+    const QUrl url(QString::fromUtf8(webkit_uri_request_get_uri(request)));
+    webkit_policy_decision_ignore(decision);
+    // Как в других браузерах: в фоне, а с Shift — сразу на переднем плане.
+    Q_EMIT self->openInNewTabRequested(url, !(modifiers & WPE_MODIFIER_KEYBOARD_SHIFT));
+    return TRUE;
 }

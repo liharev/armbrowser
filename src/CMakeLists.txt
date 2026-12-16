@@ -1,3 +1,5 @@
+set(ARMBROWSER_EXTENSIONS_INSTALL_DIR "${KDE_INSTALL_FULL_LIBDIR}/armbrowser/extensions")
+
 qt_add_executable(armbrowser
     main.cpp
 )
@@ -11,6 +13,8 @@ qt_add_qml_module(armbrowser
         qml/TabStrip.qml
         qml/TabPage.qml
         qml/ScriptDialog.qml
+        qml/ResourceIndicator.qml
+        qml/AdmissionMessage.qml
     SOURCES
         webview/GRef.h
         webview/ArmDisplayQt.h webview/ArmDisplayQt.cpp
@@ -19,18 +23,21 @@ qt_add_qml_module(armbrowser
         webview/WebEngine.h webview/WebEngine.cpp
         browser/TabModel.h browser/TabModel.cpp
         browser/UrlUtils.h browser/UrlUtils.cpp
+        resources/CgroupScope.h resources/CgroupScope.cpp
+        resources/ResourceManager.h resources/ResourceManager.cpp
 )
 
 target_include_directories(armbrowser PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(armbrowser PRIVATE
     ARMBROWSER_VERSION="${PROJECT_VERSION}"
+    ARMBROWSER_EXTENSIONS_DIR="${ARMBROWSER_EXTENSIONS_INSTALL_DIR}"
     QT_NO_KEYWORDS
 )
 # GObject-сигналы и G_DEFINE_TYPE несовместимы с ключевыми словами Qt
 # (signals/slots), поэтому используются только Q_SIGNALS/Q_SLOTS.
 
 target_link_libraries(armbrowser PRIVATE
-    Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::OpenGL
+    Qt6::Core Qt6::DBus Qt6::Gui Qt6::GuiPrivate Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::OpenGL
     KF6::CoreAddons KF6::I18n KF6::ConfigCore
     PkgConfig::WPE PkgConfig::EPOXY
 )
@@ -42,4 +49,16 @@ set_target_properties(armbrowser PROPERTIES
 )
 
 install(TARGETS armbrowser ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+
+# Расширение веб-процесса: сообщает браузеру PID процесса страницы
+# (см. extension/armbrowser-extension.c). Загружается самим WebKit.
+add_library(armbrowser-extension MODULE extension/armbrowser-extension.c)
+target_link_libraries(armbrowser-extension PRIVATE PkgConfig::WPE_EXTENSION)
+set_target_properties(armbrowser-extension PROPERTIES
+    PREFIX "lib"
+    C_VISIBILITY_PRESET hidden
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/extensions"
+    INSTALL_RPATH "${ARMBROWSER_WPE_PREFIX}/lib"
+)
+install(TARGETS armbrowser-extension DESTINATION ${ARMBROWSER_EXTENSIONS_INSTALL_DIR})
 install(FILES org.armbrowser.ArmBrowser.desktop DESTINATION ${KDE_INSTALL_APPDIR})

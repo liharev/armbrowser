@@ -1,0 +1,744 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ResourceManager.h"
+
+#include "browser/TabModel.h"
+#include "webview/ArmWebView.h"
+
+#include <KConfigGroup>
+#include <KSharedConfig>
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QQmlEngine>
+#include <QThread>
+#include <QUrl>
+
+#include <algorithm>
+#include <functional>
+#include <csignal>
+#include <unistd.h>
+
+namespace {
+
+constexpr quint64 MiB = 1024ull * 1024ull;
+constexpr quint64 kDefaultPageCost = 200 * MiB; // незнакомый сайт
+constexpr quint64 kBlankPageCost = 60 * MiB;    // пустая вкладка: минимальный веб-процесс
+constexpr quint64 kMinBudget = 256 * MiB;
+constexpr int kActiveWeight = 200;
+constexpr int kBackgroundWeight = 20;
+constexpr int kWarningLoad = 75;
+constexpr int kCriticalLoad = 90;
+
+QByteArray readFile(const QString& path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return f.readAll();
+}
+
+quint64 meminfoValue(const QByteArray& meminfo, const char* key)
+{
+    const QByteArray k = QByteArray(key) + ':';
+    const int i = meminfo.indexOf(k);
+    if (i < 0)
+        return 0;
+    const int end = meminfo.indexOf('\n', i);
+    const QByteArray value = meminfo.mid(i + k.size(), end - i - k.size()).trimmed();
+    return value.split(' ').first().toULongLong() * 1024; // кБ -> байты
+}
+
+// Время запуска процесса (поле 22 /proc/<pid>/stat) — одинаково во всех
+// пространствах имён PID.
+quint64 processStartTime(const QByteArray& stat)
+{
+    const int close = stat.lastIndexOf(')');
+    if (close < 0)
+        return 0;
+    const QList<QByteArray> fields = stat.mid(close + 2).split(' ');
+    // fields[0] — поле 3 (state), значит поле 22 — fields[19].
+    return fields.size() > 19 ? fields.at(19).toULongLong() : 0;
+}
+
+QString gpuDevfreqLoadPath()
+{
+    const QDir dir(QStringLiteral("/sys/class/devfreq"));
+    for (const QString& entry : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
+        if (entry.contains(QLatin1String("gpu")))
+            return dir.filePath(entry + QStringLiteral("/load"));
+    }
+    return {};
+}
+
+bool gpuProfilingEnabled()
+{
+    const QDir dir(QStringLiteral("/sys/bus/platform/drivers/panthor"));
+    for (const QString& entry : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
+        if (readFile(dir.filePath(entry + QStringLiteral("/profiling"))).trimmed() == "1")
+            return true;
+    }
+    return false;
+}
+
+} // namespace
+
+ResourceManager* ResourceManager::instance()
+{
+    static ResourceManager* manager = new ResourceManager(QCoreApplication::instance());
+    return manager;
+}
+
+ResourceManager* ResourceManager::create(QQmlEngine*, QJSEngine*)
+{
+    auto* manager = instance();
+    QQmlEngine::setObjectOwnership(manager, QQmlEngine::CppOwnership);
+    return manager;
+}
+
+ResourceManager::ResourceManager(QObject* parent)
+    : QObject(parent)
+{
+    m_totalRam = meminfoValue(readFile(QStringLiteral("/proc/meminfo")), "MemTotal");
+    loadSettings();
+    m_timer.setInterval(1000);
+    m_timer.setTimerType(Qt::CoarseTimer);
+    connect(&m_timer, &QTimer::timeout, this, &ResourceManager::tick);
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
+        // Замороженные процессы не смогут завершиться: размораживаем всё.
+        for (Group& g : m_groups)
+            setGroupFrozen(g, false);
+        for (int uid : m_sessions.keys())
+            commitSession(uid);
+        saveSettings();
+    });
+}
+
+void ResourceManager::initialize()
+{
+    if (!m_cgroup.setup(limits()))
+        qWarning("Менеджер ресурсов: cgroups недоступны (%s); используется резервный режим",
+            qPrintable(m_cgroup.lastError()));
+    m_lastTick = QDateTime::currentDateTimeUtc();
+    m_timer.start();
+}
+
+void ResourceManager::setTabModel(TabModel* model)
+{
+    if (m_tabs == model)
+        return;
+    if (m_tabs)
+        disconnect(m_tabs, nullptr, this, nullptr);
+    m_tabs = model;
+    if (m_tabs) {
+        // Перед закрытием/выгрузкой и перед показом вкладку нужно разморозить,
+        // иначе процесс страницы не ответит движку.
+        connect(m_tabs, &TabModel::tabAboutToRelease, this, &ResourceManager::releaseTab, Qt::DirectConnection);
+        connect(m_tabs, &TabModel::tabAboutToActivate, this, &ResourceManager::thawTab, Qt::DirectConnection);
+    }
+    Q_EMIT tabModelChanged();
+}
+
+// --- Настройки --------------------------------------------------------------
+
+void ResourceManager::loadSettings()
+{
+    KConfigGroup group(KSharedConfig::openConfig(), QStringLiteral("Resources"));
+    m_memoryBudgetPercent = qBound(10, group.readEntry("MemoryBudgetPercent", 40), 90);
+    m_cpuCores = qBound(1, group.readEntry("CpuCores", 6), QThread::idealThreadCount());
+    m_freezeAfterMinutes = qBound(1, group.readEntry("FreezeAfterMinutes", 5), 240);
+    m_unloadAfterMinutes = qBound(2, group.readEntry("UnloadAfterMinutes", 30), 24 * 60);
+    m_systemReserve = quint64(qMax(128, group.readEntry("SystemReserveMiB", 800))) * MiB;
+
+    KConfigGroup costs(KSharedConfig::openStateConfig(), QStringLiteral("PageCost"));
+    for (const QString& host : costs.keyList())
+        m_pageCost.insert(host, costs.readEntry(host, quint64(0)) * MiB);
+}
+
+void ResourceManager::saveSettings()
+{
+    KConfigGroup group(KSharedConfig::openConfig(), QStringLiteral("Resources"));
+    group.writeEntry("MemoryBudgetPercent", m_memoryBudgetPercent);
+    group.writeEntry("CpuCores", m_cpuCores);
+    group.writeEntry("FreezeAfterMinutes", m_freezeAfterMinutes);
+    group.writeEntry("UnloadAfterMinutes", m_unloadAfterMinutes);
+    group.sync();
+
+    KConfigGroup costs(KSharedConfig::openStateConfig(), QStringLiteral("PageCost"));
+    for (auto it = m_pageCost.cbegin(); it != m_pageCost.cend(); ++it)
+        costs.writeEntry(it.key(), it.value() / MiB);
+    costs.sync();
+}
+
+CgroupScope::Limits ResourceManager::limits() const
+{
+    CgroupScope::Limits l;
+    l.memoryHighBytes = memoryCapBytes();
+    l.cpuCores = m_cpuCores;
+    l.cpuWeight = 50;
+    return l;
+}
+
+quint64 ResourceManager::memoryCapBytes() const
+{
+    return m_totalRam * quint64(m_memoryBudgetPercent) / 100;
+}
+
+void ResourceManager::setMemoryBudgetPercent(int value)
+{
+    value = qBound(10, value, 90);
+    if (value == m_memoryBudgetPercent)
+        return;
+    m_memoryBudgetPercent = value;
+    m_cgroup.applyLimits(limits());
+    saveSettings();
+    Q_EMIT settingsChanged();
+}
+
+void ResourceManager::setCpuCores(int value)
+{
+    value = qBound(1, value, QThread::idealThreadCount());
+    if (value == m_cpuCores)
+        return;
+    m_cpuCores = value;
+    m_cgroup.applyLimits(limits());
+    saveSettings();
+    Q_EMIT settingsChanged();
+}
+
+void ResourceManager::setFreezeAfterMinutes(int value)
+{
+    value = qBound(1, value, 240);
+    if (value == m_freezeAfterMinutes)
+        return;
+    m_freezeAfterMinutes = value;
+    saveSettings();
+    Q_EMIT settingsChanged();
+}
+
+void ResourceManager::setUnloadAfterMinutes(int value)
+{
+    value = qBound(2, value, 24 * 60);
+    if (value == m_unloadAfterMinutes)
+        return;
+    m_unloadAfterMinutes = value;
+    saveSettings();
+    Q_EMIT settingsChanged();
+}
+
+// --- Процессы страниц -------------------------------------------------------
+
+void ResourceManager::registerTabProcess(int uid, uint nsPid, quint64 startTime)
+{
+    // Ищем WPEWebProcess, у которого внутренний PID и время запуска совпадают.
+    int found = 0;
+    const QDir proc(QStringLiteral("/proc"));
+    for (const QString& entry : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        bool ok = false;
+        const int pid = entry.toInt(&ok);
+        if (!ok)
+            continue;
+        const QString base = QStringLiteral("/proc/") + entry;
+        if (!readFile(base + QStringLiteral("/comm")).startsWith("WPEWebProcess"))
+            continue;
+        const QByteArray status = readFile(base + QStringLiteral("/status"));
+        const int i = status.indexOf("NSpid:");
+        if (i < 0)
+            continue;
+        const QList<QByteArray> ids = status.mid(i + 6, status.indexOf('\n', i) - i - 6).simplified().split(' ');
+        if (ids.isEmpty() || ids.last().toUInt() != nsPid)
+            continue;
+        if (processStartTime(readFile(base + QStringLiteral("/stat"))) != startTime)
+            continue;
+        found = pid;
+        break;
+    }
+    if (!found)
+        return;
+
+    // Вкладка могла переехать в другой процесс (переход на другой сайт).
+    if (int old = m_uidToPid.value(uid); old && old != found) {
+        if (auto it = m_groups.find(old); it != m_groups.end())
+            it->uids.remove(uid);
+    }
+    m_uidToPid.insert(uid, found);
+
+    Group& group = m_groups[found];
+    if (group.pid == 0) {
+        group.pid = found;
+        group.name = QStringLiteral("web-%1").arg(found);
+        if (m_cgroup.isActive()) {
+            m_cgroup.ensureGroup(group.name);
+            if (!m_cgroup.moveProcess(group.name, found))
+                qWarning("Не удалось перенести процесс %d в группу %s", found, qPrintable(group.name));
+            group.lastCpuUsec = m_cgroup.cpuUsageUsec(group.name).value_or(0);
+        }
+    }
+    group.uids.insert(uid);
+    applyPolicy();
+}
+
+ResourceManager::Group* ResourceManager::groupForUid(int uid)
+{
+    const int pid = m_uidToPid.value(uid);
+    if (!pid)
+        return nullptr;
+    auto it = m_groups.find(pid);
+    return it == m_groups.end() ? nullptr : &it.value();
+}
+
+void ResourceManager::setGroupFrozen(Group& group, bool frozen)
+{
+    if (group.frozen == frozen)
+        return;
+    bool ok;
+    if (m_cgroup.isActive())
+        ok = m_cgroup.setFrozen(group.name, frozen);
+    else
+        ok = ::kill(group.pid, frozen ? SIGSTOP : SIGCONT) == 0; // резервный режим
+    if (ok)
+        group.frozen = frozen;
+}
+
+void ResourceManager::thawTab(int uid)
+{
+    if (Group* group = groupForUid(uid)) {
+        setGroupFrozen(*group, false);
+        if (m_cgroup.isActive() && group->weight != kActiveWeight) {
+            m_cgroup.setCpuWeight(group->name, kActiveWeight);
+            group->weight = kActiveWeight;
+        }
+    }
+}
+
+void ResourceManager::releaseTab(int uid)
+{
+    thawTab(uid);
+    commitSession(uid);
+    if (Group* group = groupForUid(uid))
+        group->uids.remove(uid);
+    m_uidToPid.remove(uid);
+}
+
+// --- Оценка стоимости страниц -----------------------------------------------
+
+quint64 ResourceManager::estimateFor(const QUrl& url) const
+{
+    if (url.isEmpty() || url.scheme() == QLatin1String("about"))
+        return kBlankPageCost;
+    return m_pageCost.value(url.host().toLower(), kDefaultPageCost);
+}
+
+quint64 ResourceManager::tabMemory(int uid) const
+{
+    const int pid = m_uidToPid.value(uid);
+    auto it = m_groups.constFind(pid);
+    if (!pid || it == m_groups.cend() || it->uids.isEmpty())
+        return 0;
+    return it->memory / quint64(it->uids.size());
+}
+
+void ResourceManager::commitSession(int uid)
+{
+    auto it = m_sessions.find(uid);
+    if (it == m_sessions.end())
+        return;
+    if (!it->host.isEmpty() && it->peak > 0) {
+        const quint64 old = m_pageCost.value(it->host, 0);
+        // Сглаженное значение: одна тяжёлая сессия не делает сайт «дорогим» навсегда.
+        m_pageCost.insert(it->host, old ? (old * 7 + it->peak * 3) / 10 : it->peak);
+    }
+    m_sessions.erase(it);
+}
+
+// --- Измерения --------------------------------------------------------------
+
+void ResourceManager::tick()
+{
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const double dt = qMax(0.001, m_lastTick.msecsTo(now) / 1000.0);
+    m_lastTick = now;
+    ++m_tickCount;
+
+    sampleSystem(dt);
+    sampleGroups(dt);
+    computeLoad();
+    applyPolicy();
+    updateTabStats();
+    Q_EMIT statsChanged();
+}
+
+void ResourceManager::sampleSystem(double dt)
+{
+    const QByteArray meminfo = readFile(QStringLiteral("/proc/meminfo"));
+    const quint64 available = meminfoValue(meminfo, "MemAvailable");
+
+    // Потребление браузера: всё, что числится за его cgroup, кроме
+    // неактивного файлового кэша (его ядро отдаст по первому требованию).
+    if (auto current = m_cgroup.memoryCurrent()) {
+        const auto stat = m_cgroup.memoryStat();
+        const quint64 inactiveFile = stat.value("inactive_file");
+        m_memoryUsed = *current > inactiveFile ? *current - inactiveFile : *current;
+    } else {
+        // Резервный режим: сумма RSS процессов браузера.
+        quint64 rss = 0;
+        const long page = sysconf(_SC_PAGESIZE);
+        QList<int> pids { getpid() };
+        for (const Group& g : std::as_const(m_groups))
+            pids << g.pid;
+        for (int pid : pids) {
+            const QList<QByteArray> statm = readFile(QStringLiteral("/proc/%1/statm").arg(pid)).split(' ');
+            if (statm.size() > 1)
+                rss += statm.at(1).toULongLong() * quint64(page);
+        }
+        m_memoryUsed = rss;
+    }
+
+    const quint64 cap = memoryCapBytes();
+    const quint64 reachable = m_memoryUsed + (available > m_systemReserve ? available - m_systemReserve : 0);
+    m_memoryBudget = qMax(kMinBudget, qMin(cap, reachable));
+
+    if (auto usage = m_cgroup.cpuUsageUsec()) {
+        if (m_lastBrowserCpuUsec)
+            m_cpuCoresUsed = double(*usage - m_lastBrowserCpuUsec) / (dt * 1e6);
+        m_lastBrowserCpuUsec = *usage;
+    }
+
+    const auto memPsi = m_cgroup.pressure("memory");
+    const auto cpuPsi = m_cgroup.pressure("cpu");
+    m_memoryPressure = memPsi.someAvg10;
+    m_cpuPressure = cpuPsi.someAvg10;
+
+    // GPU: раз в 2 секунды — чтение fdinfo всех процессов не бесплатно.
+    if (m_tickCount % 2 == 0) {
+        const bool profiling = gpuProfilingEnabled();
+        qreal gpuMem = 0;
+        bool gpuMemKnown = false;
+        quint64 engineNs = 0;
+        QHash<QString, quint64> engineByClient;
+        QSet<QByteArray> seenClients;
+        const QList<int> pids = m_cgroup.isActive() ? m_cgroup.processes() : QList<int> { getpid() };
+        for (int pid : pids) {
+            const QString fdinfoDir = QStringLiteral("/proc/%1/fdinfo").arg(pid);
+            const QStringList fds = QDir(fdinfoDir).entryList(QDir::Files);
+            for (const QString& fd : fds) {
+                const QByteArray info = readFile(fdinfoDir + QLatin1Char('/') + fd);
+                if (!info.contains("drm-driver:\tpanthor") && !info.contains("drm-driver: panthor"))
+                    continue;
+                QByteArray clientId;
+                quint64 resident = 0;
+                quint64 engine = 0;
+                for (const QByteArray& rawLine : info.split('\n')) {
+                    const QByteArray line = rawLine.simplified();
+                    if (line.startsWith("drm-client-id:"))
+                        clientId = line.mid(14).trimmed();
+                    else if (line.startsWith("drm-resident-memory:")) {
+                        const QList<QByteArray> parts = line.mid(20).trimmed().split(' ');
+                        resident = parts.value(0).toULongLong();
+                        const QByteArray unit = parts.value(1);
+                        if (unit == "KiB")
+                            resident <<= 10;
+                        else if (unit == "MiB")
+                            resident <<= 20;
+                        else if (unit == "GiB")
+                            resident <<= 30;
+                    } else if (line.startsWith("drm-engine-panthor:")) {
+                        engine = line.mid(19).trimmed().split(' ').value(0).toULongLong();
+                    }
+                }
+                if (clientId.isEmpty() || seenClients.contains(clientId))
+                    continue;
+                seenClients.insert(clientId);
+                gpuMem += qreal(resident);
+                gpuMemKnown = true;
+                engineByClient.insert(QString::fromLatin1(clientId), engine);
+                engineNs += engine;
+            }
+        }
+        m_gpuMemory = gpuMemKnown ? gpuMem : -1;
+
+        if (profiling && !engineByClient.isEmpty()) {
+            // Доля времени GPU, занятая процессами браузера.
+            quint64 delta = 0;
+            for (auto it = engineByClient.cbegin(); it != engineByClient.cend(); ++it) {
+                const quint64 prev = m_lastGpuEngineNs.value(it.key(), it.value());
+                delta += it.value() >= prev ? it.value() - prev : 0;
+            }
+            m_lastGpuEngineNs = engineByClient;
+            m_gpuLoad = qBound(0, int(delta / (dt * 2 * 1e7)), 100); // ns за 2 тика -> %
+            m_gpuBrowserOnly = true;
+        } else {
+            static const QString loadPath = gpuDevfreqLoadPath();
+            const QByteArray load = readFile(loadPath).trimmed();
+            m_gpuLoad = load.isEmpty() ? -1 : load.split('@').first().toInt();
+            m_gpuBrowserOnly = false;
+        }
+    }
+}
+
+void ResourceManager::sampleGroups(double dt)
+{
+    for (auto it = m_groups.begin(); it != m_groups.end();) {
+        Group& g = it.value();
+        const bool alive = QFile::exists(QStringLiteral("/proc/%1").arg(g.pid));
+        if (!alive) {
+            if (m_cgroup.isActive() && !m_cgroup.isPopulated(g.name))
+                m_cgroup.removeGroup(g.name);
+            for (int uid : std::as_const(g.uids)) {
+                if (m_uidToPid.value(uid) == g.pid)
+                    m_uidToPid.remove(uid);
+            }
+            it = m_groups.erase(it);
+            continue;
+        }
+        if (m_cgroup.isActive()) {
+            const auto stat = m_cgroup.memoryStat(g.name);
+            const quint64 current = m_cgroup.memoryCurrent(g.name).value_or(0);
+            const quint64 inactiveFile = stat.value("inactive_file");
+            g.memory = current > inactiveFile ? current - inactiveFile : current;
+            const quint64 usage = m_cgroup.cpuUsageUsec(g.name).value_or(0);
+            g.cpuCores = g.lastCpuUsec && usage >= g.lastCpuUsec ? double(usage - g.lastCpuUsec) / (dt * 1e6) : 0;
+            g.lastCpuUsec = usage;
+        } else {
+            const QList<QByteArray> statm = readFile(QStringLiteral("/proc/%1/statm").arg(g.pid)).split(' ');
+            g.memory = statm.size() > 1 ? statm.at(1).toULongLong() * quint64(sysconf(_SC_PAGESIZE)) : 0;
+        }
+        ++it;
+    }
+
+    // Пиковое потребление сайтов — для оценки следующих открытий.
+    if (!m_tabs)
+        return;
+    for (int i = 0; i < m_tabs->rowCount(); ++i) {
+        const auto& tab = m_tabs->tab(i);
+        if (tab.unloaded)
+            continue;
+        const QString host = tab.url.host().toLower();
+        TabSession& session = m_sessions[tab.uid];
+        if (session.host != host) {
+            if (!session.host.isEmpty())
+                commitSession(tab.uid);
+            TabSession& fresh = m_sessions[tab.uid];
+            fresh.host = host;
+            fresh.peak = 0;
+        }
+        const Group* g = groupForUid(tab.uid);
+        if (g && g->uids.size() == 1 && !host.isEmpty())
+            m_sessions[tab.uid].peak = qMax(m_sessions[tab.uid].peak, g->memory);
+    }
+}
+
+void ResourceManager::computeLoad()
+{
+    const double memPct = m_memoryBudget ? 100.0 * double(m_memoryUsed) / double(m_memoryBudget) : 0;
+    const double cpuPct = m_cpuCores ? 100.0 * m_cpuCoresUsed / m_cpuCores : 0;
+    m_load = qBound(0, int(std::max(memPct, cpuPct) + 0.5), 999);
+
+    Level level = Normal;
+    if (m_load >= kCriticalLoad || m_memoryPressure >= 20)
+        level = Critical;
+    else if (m_load >= kWarningLoad || m_memoryPressure >= 5 || m_cpuPressure >= 50)
+        level = Warning;
+    m_level = level;
+}
+
+// --- Политика вкладок -------------------------------------------------------
+
+void ResourceManager::applyPolicy()
+{
+    if (!m_tabs)
+        return;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const int current = m_tabs->currentIndex();
+    const int currentUid = current >= 0 ? m_tabs->tab(current).uid : -1;
+
+    // Какие вкладки можно заморозить и какие пора выгрузить.
+    QSet<int> freezable;
+    QList<int> unloadIndexes;
+    for (int i = 0; i < m_tabs->rowCount(); ++i) {
+        const auto& tab = m_tabs->tab(i);
+        if (i == current || tab.unloaded)
+            continue;
+        ArmWebView* view = m_tabs->viewAt(i);
+        const bool busy = tab.playingAudio || (view && view->isCapturingMedia());
+        if (busy)
+            continue;
+        const qint64 idleSec = tab.lastActive.secsTo(now);
+        if (idleSec >= qint64(m_unloadAfterMinutes) * 60) {
+            unloadIndexes << i;
+            continue;
+        }
+        const bool timeToFreeze = idleSec >= qint64(m_freezeAfterMinutes) * 60;
+        const bool pressured = (m_level == Warning && idleSec >= 30) || m_level == Critical;
+        if ((timeToFreeze || pressured) && !tab.loading)
+            freezable.insert(tab.uid);
+    }
+
+    for (Group& g : m_groups) {
+        const bool hasCurrent = g.uids.contains(currentUid);
+        bool freeze = !hasCurrent && !g.uids.isEmpty();
+        for (int uid : std::as_const(g.uids))
+            freeze = freeze && freezable.contains(uid);
+        setGroupFrozen(g, freeze);
+
+        const int weight = hasCurrent ? kActiveWeight : kBackgroundWeight;
+        if (m_cgroup.isActive() && g.weight != weight && m_cgroup.setCpuWeight(g.name, weight))
+            g.weight = weight;
+    }
+
+    // Выгрузка по времени — с конца списка, чтобы индексы не сдвигались.
+    std::sort(unloadIndexes.begin(), unloadIndexes.end(), std::greater<int>());
+    for (int i : std::as_const(unloadIndexes))
+        m_tabs->setUnloaded(i, true);
+
+    // Критическая нехватка: выгружаем самую давнюю фоновую вкладку, не чаще
+    // раза в 3 секунды, чтобы успели освободиться ресурсы.
+    if (m_level == Critical && m_memoryUsed > m_memoryBudget * 95 / 100
+        && (!m_lastForcedUnload.isValid() || m_lastForcedUnload.secsTo(now) >= 3)) {
+        int oldest = -1;
+        for (int i = 0; i < m_tabs->rowCount(); ++i) {
+            const auto& tab = m_tabs->tab(i);
+            if (i == current || tab.unloaded || tab.playingAudio)
+                continue;
+            if (oldest < 0 || tab.lastActive < m_tabs->tab(oldest).lastActive)
+                oldest = i;
+        }
+        if (oldest >= 0) {
+            m_tabs->setUnloaded(oldest, true);
+            m_lastForcedUnload = now;
+        } else {
+            Q_EMIT budgetExceeded();
+        }
+    }
+}
+
+void ResourceManager::updateTabStats()
+{
+    m_tabStats.clear();
+    if (!m_tabs)
+        return;
+    for (int i = 0; i < m_tabs->rowCount(); ++i) {
+        const auto& tab = m_tabs->tab(i);
+        const Group* g = groupForUid(tab.uid);
+        QVariantMap row;
+        row.insert(QStringLiteral("index"), i);
+        row.insert(QStringLiteral("uid"), tab.uid);
+        row.insert(QStringLiteral("title"), tab.title.isEmpty() ? tab.url.toDisplayString() : tab.title);
+        row.insert(QStringLiteral("memory"), qreal(tabMemory(tab.uid)));
+        row.insert(QStringLiteral("cpu"), g && !g->uids.isEmpty() ? g->cpuCores / g->uids.size() : 0.0);
+        row.insert(QStringLiteral("frozen"), g && g->frozen);
+        row.insert(QStringLiteral("unloaded"), tab.unloaded);
+        row.insert(QStringLiteral("current"), i == m_tabs->currentIndex());
+        row.insert(QStringLiteral("playingAudio"), tab.playingAudio);
+        m_tabStats.append(row);
+    }
+}
+
+void ResourceManager::freezeTab(int index)
+{
+    if (!m_tabs || index < 0 || index >= m_tabs->rowCount() || index == m_tabs->currentIndex())
+        return;
+    if (Group* g = groupForUid(m_tabs->tab(index).uid)) {
+        // Процесс общий для нескольких вкладок замораживаем, только если ни
+        // одна из них не активна.
+        const int current = m_tabs->currentIndex();
+        const int currentUid = current >= 0 ? m_tabs->tab(current).uid : -1;
+        if (!g->uids.contains(currentUid))
+            setGroupFrozen(*g, true);
+    }
+    updateTabStats();
+    Q_EMIT statsChanged();
+}
+
+void ResourceManager::unloadTab(int index)
+{
+    if (!m_tabs || index < 0 || index >= m_tabs->rowCount() || index == m_tabs->currentIndex())
+        return;
+    m_tabs->setUnloaded(index, true);
+    updateTabStats();
+    Q_EMIT statsChanged();
+}
+
+// --- Допуск новых вкладок ---------------------------------------------------
+
+QVariantMap ResourceManager::checkNewTab(const QUrl& url) const
+{
+    const quint64 estimate = estimateFor(url);
+    const quint64 margin = m_memoryBudget / 20; // 5 % запаса, чтобы открытые сайты не начали тормозить
+    const quint64 free = m_memoryBudget > m_memoryUsed + margin ? m_memoryBudget - m_memoryUsed - margin : 0;
+
+    QVariantMap result;
+    result.insert(QStringLiteral("estimate"), qreal(estimate));
+    result.insert(QStringLiteral("available"), qreal(free));
+    // CPU: если браузер уже упирается в квоту, новая вкладка замедлит открытые.
+    const bool cpuSaturated = m_cpuCores && m_cpuCoresUsed / m_cpuCores >= 0.95;
+    result.insert(QStringLiteral("cpuSaturated"), cpuSaturated);
+
+    if (estimate <= free && !cpuSaturated) {
+        result.insert(QStringLiteral("allowed"), true);
+        return result;
+    }
+
+    // Сколько можно освободить выгрузкой давно неиспользуемых вкладок.
+    struct Candidate {
+        int index;
+        QDateTime lastActive;
+        quint64 memory;
+    };
+    QList<Candidate> candidates;
+    if (m_tabs) {
+        for (int i = 0; i < m_tabs->rowCount(); ++i) {
+            const auto& tab = m_tabs->tab(i);
+            if (i == m_tabs->currentIndex() || tab.unloaded || tab.playingAudio)
+                continue;
+            candidates.append({ i, tab.lastActive, tabMemory(tab.uid) });
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.lastActive < b.lastActive; });
+    const quint64 needed = estimate > free ? estimate - free : 0;
+    quint64 freeable = 0;
+    int count = 0;
+    for (const Candidate& c : candidates) {
+        if (freeable >= needed && count > 0)
+            break;
+        freeable += c.memory;
+        ++count;
+    }
+    result.insert(QStringLiteral("allowed"), false);
+    result.insert(QStringLiteral("freeable"), qreal(freeable));
+    result.insert(QStringLiteral("unloadCount"), count);
+    result.insert(QStringLiteral("canFit"), count > 0 && freeable >= needed);
+    return result;
+}
+
+int ResourceManager::unloadToFit(qreal bytes)
+{
+    if (!m_tabs)
+        return 0;
+    const quint64 margin = m_memoryBudget / 20;
+    const quint64 free = m_memoryBudget > m_memoryUsed + margin ? m_memoryBudget - m_memoryUsed - margin : 0;
+    const quint64 needed = quint64(bytes) > free ? quint64(bytes) - free : 0;
+
+    QList<int> order;
+    for (int i = 0; i < m_tabs->rowCount(); ++i) {
+        const auto& tab = m_tabs->tab(i);
+        if (i != m_tabs->currentIndex() && !tab.unloaded && !tab.playingAudio)
+            order << i;
+    }
+    std::sort(order.begin(), order.end(), [this](int a, int b) { return m_tabs->tab(a).lastActive < m_tabs->tab(b).lastActive; });
+
+    quint64 freed = 0;
+    QList<int> toUnload;
+    for (int i : std::as_const(order)) {
+        if (freed >= needed && !toUnload.isEmpty())
+            break;
+        freed += tabMemory(m_tabs->tab(i).uid);
+        toUnload << i;
+    }
+    for (int i : std::as_const(toUnload))
+        m_tabs->setUnloaded(i, true);
+    // Освобождённая память станет видна в следующем измерении; учитываем её сразу,
+    // чтобы новая вкладка не была отклонена повторно.
+    m_memoryUsed = m_memoryUsed > freed ? m_memoryUsed - freed : 0;
+    return toUnload.size();
+}

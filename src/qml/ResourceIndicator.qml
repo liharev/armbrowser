@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Индикатор загрузки ресурсов, выделенных браузеру. Показывает процент по
+// самому загруженному ресурсу (память или процессор); по нажатию открывает
+// подробности и потребление по вкладкам.
+//
+// По HIG цвет не должен быть единственным носителем смысла, поэтому кроме
+// цвета полосы есть число и значок предупреждения.
+import QtQuick
+import QtQuick.Controls as QQC2
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+import org.armbrowser
+
+QQC2.ToolButton {
+    id: indicator
+
+    required property TabModel tabs
+
+    readonly property int load: Resources.load
+    readonly property int level: Resources.level
+    readonly property color levelColor: level === Resources.Critical ? Kirigami.Theme.negativeTextColor
+                                      : level === Resources.Warning ? Kirigami.Theme.neutralTextColor
+                                      : Kirigami.Theme.positiveTextColor
+
+    function formatBytes(bytes) {
+        if (bytes < 0)
+            return i18nc("@info value is unknown", "н/д");
+        return Qt.locale().formattedDataSize(bytes, 1, Locale.DataSizeTraditionalFormat);
+    }
+    function formatCores(cores) {
+        return Number(cores).toLocaleString(Qt.locale(), "f", 1);
+    }
+
+    text: i18nc("@action:button %1 is percent", "Ресурсы: %1 %", load)
+    display: QQC2.AbstractButton.TextOnly
+    down: details.visible
+    onClicked: details.visible ? details.close() : details.open()
+
+    Accessible.description: tooltipText.text
+
+    contentItem: RowLayout {
+        spacing: Kirigami.Units.smallSpacing
+
+        Kirigami.Icon {
+            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+            source: indicator.level === Resources.Normal ? "speedometer" : "data-warning"
+            fallback: indicator.level === Resources.Normal ? "utilities-system-monitor" : "dialog-warning"
+            color: indicator.level === Resources.Normal ? Kirigami.Theme.textColor : indicator.levelColor
+            isMask: indicator.level !== Resources.Normal
+        }
+
+        ColumnLayout {
+            spacing: Math.round(Kirigami.Units.smallSpacing / 2)
+
+            QQC2.Label {
+                Layout.alignment: Qt.AlignHCenter
+                text: i18nc("@info:status %1 is percent", "%1 %", indicator.load)
+                font: Kirigami.Theme.smallFont
+                // Ширина под «100 %», чтобы панель не прыгала при смене цифр.
+                Layout.minimumWidth: metrics.advanceWidth
+                horizontalAlignment: Text.AlignHCenter
+                TextMetrics {
+                    id: metrics
+                    font: Kirigami.Theme.smallFont
+                    text: "100 %"
+                }
+            }
+
+            // Полоса заполнения бюджета.
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.round(Kirigami.Units.smallSpacing / 2) + 1
+                radius: height / 2
+                color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.15)
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: parent.width * Math.min(1, indicator.load / 100)
+                    radius: parent.radius
+                    color: indicator.levelColor
+                    Behavior on width {
+                        NumberAnimation { duration: Kirigami.Units.shortDuration }
+                    }
+                }
+            }
+        }
+    }
+
+    QQC2.ToolTip.visible: hovered && !details.visible
+    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+    QQC2.ToolTip.text: tooltipText.text
+
+    Text {
+        id: tooltipText
+        visible: false
+        text: i18nc("@info:tooltip", "Браузер использует %1 % выделенных ресурсов.\nПамять: %2 из %3\nПроцессор: %4 из %5 ядер",
+                    indicator.load,
+                    indicator.formatBytes(Resources.memoryUsed), indicator.formatBytes(Resources.memoryBudget),
+                    indicator.formatCores(Resources.cpuCoresUsed), Resources.cpuCores)
+    }
+
+    QQC2.Popup {
+        id: details
+        y: indicator.height
+        x: indicator.width - width
+        width: Kirigami.Units.gridUnit * 24
+        padding: Kirigami.Units.largeSpacing
+        closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutsideParent
+
+        contentItem: ColumnLayout {
+            spacing: Kirigami.Units.mediumSpacing
+
+            Kirigami.Heading {
+                level: 4
+                text: i18nc("@title", "Ресурсы браузера")
+            }
+
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                visible: !Resources.cgroupsActive
+                type: Kirigami.MessageType.Information
+                text: i18nc("@info", "Ограничения системы недоступны (%1). Браузер всё равно следит за бюджетом и замораживает фоновые вкладки, но не может ограничить их процессор.", Resources.cgroupsError)
+            }
+
+            Kirigami.FormLayout {
+                Layout.fillWidth: true
+
+                QQC2.Label {
+                    Kirigami.FormData.label: i18nc("@label", "Память:")
+                    text: i18nc("@info %1 used %2 budget %3 cap", "%1 из %2 (предел %3)",
+                                indicator.formatBytes(Resources.memoryUsed),
+                                indicator.formatBytes(Resources.memoryBudget),
+                                indicator.formatBytes(Resources.memoryCap))
+                }
+                QQC2.Label {
+                    Kirigami.FormData.label: i18nc("@label", "Процессор:")
+                    text: i18nc("@info", "%1 из %2 ядер", indicator.formatCores(Resources.cpuCoresUsed), Resources.cpuCores)
+                }
+                QQC2.Label {
+                    Kirigami.FormData.label: i18nc("@label", "Видеопамять:")
+                    text: indicator.formatBytes(Resources.gpuMemory)
+                }
+                QQC2.Label {
+                    Kirigami.FormData.label: i18nc("@label", "Загрузка GPU:")
+                    text: Resources.gpuLoad < 0 ? i18nc("@info", "н/д")
+                        : Resources.gpuLoadIsBrowserOnly ? i18nc("@info", "%1 % (браузер)", Resources.gpuLoad)
+                        : i18nc("@info", "%1 % (вся система)", Resources.gpuLoad)
+                }
+                QQC2.Label {
+                    Kirigami.FormData.label: i18nc("@label", "Ожидание ресурсов:")
+                    text: i18nc("@info %1 memory %2 cpu", "память %1 %, процессор %2 %",
+                                Math.round(Resources.memoryPressure), Math.round(Resources.cpuPressure))
+                }
+            }
+
+            Kirigami.Separator {
+                Layout.fillWidth: true
+            }
+
+            Kirigami.Heading {
+                level: 5
+                text: i18nc("@title", "Вкладки")
+            }
+
+            ListView {
+                id: tabList
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, Kirigami.Units.gridUnit * 12)
+                clip: true
+                model: Resources.tabStats
+                QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+
+                delegate: QQC2.ItemDelegate {
+                    id: row
+                    required property var modelData
+                    width: ListView.view.width
+                    onClicked: indicator.tabs.currentIndex = modelData.index
+
+                    contentItem: RowLayout {
+                        spacing: Kirigami.Units.smallSpacing
+
+                        Kirigami.Icon {
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                            source: row.modelData.unloaded ? "media-eject"
+                                  : row.modelData.frozen ? "media-playback-pause"
+                                  : row.modelData.playingAudio ? "audio-volume-high"
+                                  : "internet-web-browser"
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            QQC2.Label {
+                                Layout.fillWidth: true
+                                text: row.modelData.title
+                                elide: Text.ElideRight
+                                font.bold: row.modelData.current
+                            }
+                            QQC2.Label {
+                                Layout.fillWidth: true
+                                font: Kirigami.Theme.smallFont
+                                opacity: 0.7
+                                text: row.modelData.unloaded ? i18nc("@info:status", "Выгружена")
+                                    : row.modelData.frozen ? i18nc("@info:status %1 memory", "Заморожена · %1", indicator.formatBytes(row.modelData.memory))
+                                    : row.modelData.memory > 0 ? i18nc("@info:status %1 memory %2 cores", "%1 · %2 ядра", indicator.formatBytes(row.modelData.memory), indicator.formatCores(row.modelData.cpu))
+                                    : i18nc("@info:status", "Работает")
+                            }
+                        }
+                        QQC2.ToolButton {
+                            icon.name: "media-playback-pause"
+                            text: i18nc("@action:button", "Заморозить")
+                            display: QQC2.AbstractButton.IconOnly
+                            visible: !row.modelData.current && !row.modelData.unloaded && !row.modelData.frozen
+                            onClicked: Resources.freezeTab(row.modelData.index)
+                            QQC2.ToolTip.text: text
+                            QQC2.ToolTip.visible: hovered
+                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        }
+                        QQC2.ToolButton {
+                            icon.name: "media-eject"
+                            text: i18nc("@action:button", "Выгрузить")
+                            display: QQC2.AbstractButton.IconOnly
+                            visible: !row.modelData.current && !row.modelData.unloaded
+                            onClicked: Resources.unloadTab(row.modelData.index)
+                            QQC2.ToolTip.text: text
+                            QQC2.ToolTip.visible: hovered
+                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        }
+                    }
+                }
+            }
+
+            Kirigami.Separator {
+                Layout.fillWidth: true
+            }
+
+            Kirigami.FormLayout {
+                Layout.fillWidth: true
+
+                RowLayout {
+                    Kirigami.FormData.label: i18nc("@label:slider", "Предел памяти:")
+                    QQC2.Slider {
+                        id: memorySlider
+                        Layout.fillWidth: true
+                        from: 10
+                        to: 80
+                        stepSize: 5
+                        value: Resources.memoryBudgetPercent
+                        onMoved: Resources.memoryBudgetPercent = value
+                    }
+                    QQC2.Label {
+                        text: i18nc("@info %1 percent of RAM", "%1 % ОЗУ", memorySlider.value)
+                    }
+                }
+                QQC2.SpinBox {
+                    Kirigami.FormData.label: i18nc("@label:spinbox", "Ядер процессора:")
+                    from: 1
+                    to: 8
+                    value: Resources.cpuCores
+                    onValueModified: Resources.cpuCores = value
+                }
+            }
+        }
+    }
+}

@@ -3,7 +3,9 @@
 
 #include "ArmDisplayQt.h"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QFont>
 #include <QGuiApplication>
 #include <QStandardPaths>
@@ -13,6 +15,20 @@ WebEngine* WebEngine::instance()
 {
     static WebEngine* engine = new WebEngine;
     return engine;
+}
+
+// Каталог расширения веб-процесса: переменная окружения (для отладки),
+// каталог рядом с исполняемым файлом (запуск из дерева сборки) или
+// каталог установки.
+static QString extensionsDirectory()
+{
+    const QString fromEnv = qEnvironmentVariable("ARMBROWSER_EXTENSIONS_DIR");
+    if (!fromEnv.isEmpty())
+        return fromEnv;
+    const QString local = QCoreApplication::applicationDirPath() + QStringLiteral("/extensions");
+    if (QFileInfo::exists(local + QStringLiteral("/libarmbrowser-extension.so")))
+        return local;
+    return QStringLiteral(ARMBROWSER_EXTENSIONS_DIR);
 }
 
 WebEngine::WebEngine()
@@ -30,6 +46,7 @@ WebEngine::WebEngine()
 
     m_context = GRef<WebKitWebContext>::adopt(webkit_web_context_new());
     webkit_web_context_set_cache_model(m_context.get(), WEBKIT_CACHE_MODEL_WEB_BROWSER);
+    webkit_web_context_set_web_process_extensions_directory(m_context.get(), extensionsDirectory().toUtf8().constData());
     webkit_web_context_set_spell_checking_enabled(m_context.get(), TRUE);
     const char* const languages[] = { "ru_RU", "en_US", nullptr };
     webkit_web_context_set_spell_checking_languages(m_context.get(), languages);
