@@ -10,6 +10,10 @@ Kirigami.AbstractApplicationWindow {
     id: root
 
     property list<string> startUrls
+    // Окно без системного заголовка: вкладки в самом верху (как Firefox).
+    // Задаётся при запуске (из настроек), смена — после перезапуска.
+    property bool frameless: false
+    flags: frameless ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
     // Страница запросила полноэкранный режим (например, видео).
     property bool contentFullscreen: false
 
@@ -114,6 +118,7 @@ Kirigami.AbstractApplicationWindow {
             Layout.fillWidth: true
             tabs: tabModel
             appWindow: root
+            frameless: root.frameless
         }
 
         BrowserToolBar {
@@ -126,6 +131,7 @@ Kirigami.AbstractApplicationWindow {
         BookmarksBar {
             Layout.fillWidth: true
             appWindow: root
+            visible: Bookmarks.count > 0 && AppSettings.showBookmarksBar
         }
 
         AdmissionMessage {
@@ -198,6 +204,15 @@ Kirigami.AbstractApplicationWindow {
 
     SettingsDialog {
         id: settingsDialog
+        appWindowFrameless: root.frameless
+    }
+
+    // Без системной рамки края окна для изменения размера — свои.
+    WindowResizeEdges {
+        parent: root.contentItem.parent
+        appWindow: root
+        enabled: root.frameless
+        visible: root.frameless && root.visibility === Window.Windowed
     }
 
     LibraryDialog {
@@ -211,6 +226,7 @@ Kirigami.AbstractApplicationWindow {
     Shortcut { sequences: ["Ctrl+Shift+O", "Ctrl+B"]; onActivated: root.showLibrary(0) }
     Shortcut { sequence: "Ctrl+H"; onActivated: root.showLibrary(1) }
     Shortcut { sequence: "Ctrl+Shift+Y"; onActivated: root.showDownloads() }
+    Shortcut { sequence: "Ctrl+Shift+B"; onActivated: AppSettings.showBookmarksBar = !AppSettings.showBookmarksBar }
     Shortcut { sequences: [StandardKey.AddTab]; onActivated: root.newTab() }
     Shortcut { sequences: [StandardKey.Close]; onActivated: root.closeCurrentTab() }
     Shortcut { sequences: ["Ctrl+L", "Alt+D", "F6"]; onActivated: toolBar.focusAddress() }

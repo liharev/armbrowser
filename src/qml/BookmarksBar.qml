@@ -13,7 +13,6 @@ QQC2.ToolBar {
 
     required property var appWindow
 
-    visible: Bookmarks.count > 0
     position: QQC2.ToolBar.Header
     topPadding: 0
     bottomPadding: 0

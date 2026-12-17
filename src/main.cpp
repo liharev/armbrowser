@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "adblock/AdBlocker.h"
+#include "browser/AppSettings.h"
 #include "resources/ResourceManager.h"
 
 #include <KAboutData>
@@ -52,7 +53,10 @@ int main(int argc, char* argv[])
     QStringList urls;
     for (int i = 1; i < argc; ++i)
         urls << QUrl::fromUserInput(QString::fromLocal8Bit(argv[i]), QDir::currentPath()).toString();
-    engine.setInitialProperties({ { QStringLiteral("startUrls"), urls } });
+    engine.setInitialProperties({
+        { QStringLiteral("startUrls"), urls },
+        { QStringLiteral("frameless"), AppSettings::instance()->tabsInTitleBar() },
+    });
 
     engine.loadFromModule("org.armbrowser", "Main");
     if (engine.rootObjects().isEmpty())

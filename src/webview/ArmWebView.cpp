@@ -30,6 +30,7 @@
 #include "WebEngine.h"
 #include "adblock/AdBlocker.h"
 
+#include <QGuiApplication>
 #include <QQmlEngine>
 #include <QQuickWindow>
 #include <QRunnable>
@@ -233,6 +234,14 @@ void ArmWebView::onWindowChanged(QQuickWindow* win)
         return;
 
     connect(win, &QQuickWindow::sceneGraphInvalidated, this, &ArmWebView::invalidateSceneGraph, Qt::DirectConnection);
+    // Окно перенесли на другой монитор: у страницы меняются screen.* и масштаб.
+    connect(win, &QWindow::screenChanged, this, [this] {
+        if (auto* view = wpeView()) {
+            if (auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view)))
+                wpe_toplevel_screen_changed(toplevel);
+        }
+        updateScale();
+    });
     connect(win, &QQuickWindow::activeChanged, this, &ArmWebView::updateToplevelState);
     connect(win, &QQuickWindow::windowStateChanged, this, &ArmWebView::updateToplevelState);
 
@@ -553,6 +562,11 @@ void ArmWebView::itemChange(ItemChange change, const ItemChangeData& data)
         updateMapping();
     else if (change == ItemDevicePixelRatioHasChanged)
         updateScale();
+}
+
+QScreen* ArmWebView::toplevelScreen() const
+{
+    return window() ? window()->screen() : QGuiApplication::primaryScreen();
 }
 
 void ArmWebView::updateScale()

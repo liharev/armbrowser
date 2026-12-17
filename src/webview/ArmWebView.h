@@ -202,6 +202,7 @@ protected:
 
     // ArmToplevelClient
     bool toplevelSetFullscreen(bool fullscreen) override;
+    QScreen* toplevelScreen() const override;
 
 private Q_SLOTS:
     void onWindowChanged(QQuickWindow*);

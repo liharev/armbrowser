@@ -20,6 +20,8 @@ qt_add_qml_module(armbrowser
         qml/SettingsDialog.qml
         qml/LibraryDialog.qml
         qml/BookmarksBar.qml
+        qml/WindowControls.qml
+        qml/WindowResizeEdges.qml
     SOURCES
         webview/GRef.h
         webview/ArmDisplayQt.h webview/ArmDisplayQt.cpp
@@ -32,6 +34,7 @@ qt_add_qml_module(armbrowser
         browser/DownloadModel.h browser/DownloadModel.cpp
         browser/History.h browser/History.cpp
         browser/Favicons.h browser/Favicons.cpp
+        browser/AppSettings.h browser/AppSettings.cpp
         resources/CgroupScope.h resources/CgroupScope.cpp
         resources/ResourceManager.h resources/ResourceManager.cpp
         adblock/FilterConverter.h adblock/FilterConverter.cpp

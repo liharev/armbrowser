@@ -273,6 +273,16 @@ QQC2.ToolBar {
                     onTriggered: bar.appWindow.showLibrary(0)
                 }
                 QQC2.MenuItem {
+                    icon.name: "bookmarks-bookmarked"
+                    text: i18nc("@action:inmenu", "Панель закладок")
+                    checkable: true
+                    checked: AppSettings.showBookmarksBar
+                    onTriggered: {
+                        AppSettings.showBookmarksBar = !AppSettings.showBookmarksBar;
+                        checked = Qt.binding(() => AppSettings.showBookmarksBar);
+                    }
+                }
+                QQC2.MenuItem {
                     icon.name: "view-history"
                     text: i18nc("@action:inmenu", "История")
                     onTriggered: bar.appWindow.showLibrary(1)

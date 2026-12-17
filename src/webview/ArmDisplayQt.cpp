@@ -34,6 +34,10 @@
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QInputDevice>
+#include <QList>
+#include <QPointer>
+#include <QScreen>
 #include <QMimeData>
 #include <qpa/qplatformnativeinterface.h>
 
@@ -47,12 +51,72 @@
 struct ArmDisplayQtPrivate {
     EGLDisplay eglDisplay = EGL_NO_DISPLAY;
     GRef<WPEDRMDevice> drmDevice;
+    // Экраны WPE по одному на QScreen, в том же порядке.
+    QList<QPointer<QScreen>> qtScreens;
+    QList<GRef<WPEScreen>> screens;
+    QList<QMetaObject::Connection> connections;
 };
 
 struct _ArmDisplayQt {
     WPEDisplay parent;
     ArmDisplayQtPrivate* priv;
 };
+
+// ---------------------------------------------------------------------------
+// ArmScreenQt: экран WPE с параметрами QScreen. Без экранов страницы видят
+// screen.width == 0 и считают устройство телефоном (corp.express и др.).
+
+struct ArmScreenQtPrivate {
+};
+
+struct _ArmScreenQt {
+    WPEScreen parent;
+    ArmScreenQtPrivate* priv;
+};
+
+static void arm_screen_qt_class_setup(ArmScreenQtClass*) { }
+ARM_DEFINE_FINAL_TYPE(ArmScreenQt, arm_screen_qt, WPE_TYPE_SCREEN)
+
+static void armScreenQtUpdate(WPEScreen* screen, QScreen* qt)
+{
+    const QRect geometry = qt->geometry(); // в логических пикселях
+    wpe_screen_set_position(screen, geometry.x(), geometry.y());
+    wpe_screen_set_size(screen, geometry.width(), geometry.height());
+    const QSizeF mm = qt->physicalSize();
+    wpe_screen_set_physical_size(screen, qRound(mm.width()), qRound(mm.height()));
+    wpe_screen_set_scale(screen, qt->devicePixelRatio());
+    wpe_screen_set_refresh_rate(screen, qRound(qt->refreshRate() * 1000));
+}
+
+static void armDisplayQtAddScreen(ArmDisplayQt* display, QScreen* qt, bool notify)
+{
+    auto* priv = display->priv;
+    static guint32 nextId = 1;
+    auto screen = GRef<WPEScreen>::adopt(WPE_SCREEN(g_object_new(ARM_TYPE_SCREEN_QT, "id", nextId++, nullptr)));
+    armScreenQtUpdate(screen.get(), qt);
+    priv->qtScreens.append(qt);
+    priv->screens.append(screen);
+    auto update = [display, qt] {
+        const int i = display->priv->qtScreens.indexOf(qt);
+        if (i >= 0)
+            armScreenQtUpdate(display->priv->screens.at(i).get(), qt);
+    };
+    priv->connections << QObject::connect(qt, &QScreen::geometryChanged, update)
+                      << QObject::connect(qt, &QScreen::physicalDotsPerInchChanged, update)
+                      << QObject::connect(qt, &QScreen::refreshRateChanged, update);
+    if (notify)
+        wpe_display_screen_added(WPE_DISPLAY(display), screen.get());
+}
+
+WPEScreen* arm_display_qt_screen_for(ArmDisplayQt* display, QScreen* qt)
+{
+    auto* priv = display->priv;
+    const int i = qt ? priv->qtScreens.indexOf(qt) : -1;
+    if (i >= 0)
+        return priv->screens.at(i).get();
+    return priv->screens.isEmpty() ? nullptr : priv->screens.first().get();
+}
+
 
 static void arm_display_qt_class_setup(ArmDisplayQtClass*);
 ARM_DEFINE_FINAL_TYPE(ArmDisplayQt, arm_display_qt, WPE_TYPE_DISPLAY)
@@ -93,7 +157,44 @@ static gboolean armDisplayQtConnect(WPEDisplay* display, GError** error)
     const char* drmRenderNode = eglQueryDeviceStringEXT(eglDevice, EGL_DRM_RENDER_NODE_FILE_EXT);
 
     priv->drmDevice = GRef<WPEDRMDevice>::adopt(wpe_drm_device_new(drmDevice, drmRenderNode));
+
+    // Экраны и устройства ввода. Без сведений о мыши страница видит
+    // (hover: none) и (pointer: coarse) и решает, что это телефон.
+    auto* armDisplay = ARM_DISPLAY_QT(display);
+    for (QScreen* qt : QGuiApplication::screens())
+        armDisplayQtAddScreen(armDisplay, qt, false);
+    priv->connections << QObject::connect(qGuiApp, &QGuiApplication::screenAdded, [armDisplay](QScreen* qt) {
+        armDisplayQtAddScreen(armDisplay, qt, true);
+    });
+    priv->connections << QObject::connect(qGuiApp, &QGuiApplication::screenRemoved, [armDisplay](QScreen* qt) {
+        auto* p = armDisplay->priv;
+        const int i = p->qtScreens.indexOf(qt);
+        if (i < 0)
+            return;
+        GRef<WPEScreen> screen = p->screens.at(i);
+        p->qtScreens.removeAt(i);
+        p->screens.removeAt(i);
+        wpe_display_screen_removed(WPE_DISPLAY(armDisplay), screen.get());
+    });
+
+    guint devices = WPE_AVAILABLE_INPUT_DEVICE_MOUSE | WPE_AVAILABLE_INPUT_DEVICE_KEYBOARD;
+    for (const QInputDevice* device : QInputDevice::devices()) {
+        if (device->type() == QInputDevice::DeviceType::TouchScreen)
+            devices |= WPE_AVAILABLE_INPUT_DEVICE_TOUCHSCREEN;
+    }
+    wpe_display_set_available_input_devices(display, static_cast<WPEAvailableInputDevices>(devices));
     return TRUE;
+}
+
+static guint armDisplayQtGetNScreens(WPEDisplay* display)
+{
+    return guint(ARM_DISPLAY_QT(display)->priv->screens.size());
+}
+
+static WPEScreen* armDisplayQtGetScreen(WPEDisplay* display, guint index)
+{
+    auto* priv = ARM_DISPLAY_QT(display)->priv;
+    return index < guint(priv->screens.size()) ? priv->screens.at(index).get() : nullptr;
 }
 
 static WPEView* armDisplayQtCreateView(WPEDisplay* display)
@@ -128,6 +229,8 @@ static void arm_display_qt_class_setup(ArmDisplayQtClass* klass)
     displayClass->get_egl_display = armDisplayQtGetEGLDisplay;
     displayClass->get_drm_device = armDisplayQtGetDRMDevice;
     displayClass->get_clipboard = armDisplayQtGetClipboard;
+    displayClass->get_n_screens = armDisplayQtGetNScreens;
+    displayClass->get_screen = armDisplayQtGetScreen;
 }
 
 WPEDisplay* arm_display_qt_new(void)
@@ -168,11 +271,21 @@ static gboolean armToplevelQtSetFullscreen(WPEToplevel* toplevel, gboolean fulls
     return priv->client ? priv->client->toplevelSetFullscreen(fullscreen) : FALSE;
 }
 
+static WPEScreen* armToplevelQtGetScreen(WPEToplevel* toplevel)
+{
+    auto* priv = ARM_TOPLEVEL_QT(toplevel)->priv;
+    auto* display = ARM_DISPLAY_QT(wpe_toplevel_get_display(toplevel));
+    if (!display)
+        return nullptr;
+    return arm_display_qt_screen_for(display, priv->client ? priv->client->toplevelScreen() : QGuiApplication::primaryScreen());
+}
+
 static void arm_toplevel_qt_class_setup(ArmToplevelQtClass* klass)
 {
     WPEToplevelClass* toplevelClass = WPE_TOPLEVEL_CLASS(klass);
     toplevelClass->resize = armToplevelQtResize;
     toplevelClass->set_fullscreen = armToplevelQtSetFullscreen;
+    toplevelClass->get_screen = armToplevelQtGetScreen;
 }
 
 WPEToplevel* arm_toplevel_qt_new(ArmDisplayQt* display)
@@ -185,6 +298,8 @@ void arm_toplevel_qt_set_client(ArmToplevelQt* toplevel, ArmToplevelClient* clie
 {
     g_return_if_fail(ARM_IS_TOPLEVEL_QT(toplevel));
     toplevel->priv->client = client;
+    if (client)
+        wpe_toplevel_screen_changed(WPE_TOPLEVEL(toplevel));
 }
 
 // ---------------------------------------------------------------------------

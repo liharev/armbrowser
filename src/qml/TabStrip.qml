@@ -6,6 +6,7 @@
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
+import QtQuick.Window
 import org.kde.kirigami as Kirigami
 import org.armbrowser
 
@@ -19,8 +20,16 @@ Rectangle {
     // Полоса вкладок темнее панели адреса — как в Firefox и Plasma.
     color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.06)
 
+    // Окно без системной рамки: полоса вкладок служит заголовком —
+    // за пустое место окно перетаскивают, справа кнопки окна.
+    property bool frameless: false
+
+    // Место под вкладки: всё, кроме кнопки новой вкладки, кнопок окна и
+    // полосы, за которую можно перетащить окно.
+    readonly property real tabsArea: width - newTabButton.width - (frameless ? windowControls.width + Kirigami.Units.gridUnit * 3 : 0)
+                                     - Kirigami.Units.smallSpacing * 4
     readonly property real tabWidth: Math.max(Kirigami.Units.gridUnit * 5,
-        Math.min(Kirigami.Units.gridUnit * 13, (list.width - Kirigami.Units.smallSpacing) / Math.max(1, tabs.count)))
+        Math.min(Kirigami.Units.gridUnit * 13, tabsArea / Math.max(1, tabs.count) - list.spacing))
 
     RowLayout {
         anchors.fill: parent
@@ -30,7 +39,8 @@ Rectangle {
 
         ListView {
             id: list
-            Layout.fillWidth: true
+            Layout.fillWidth: false
+            Layout.preferredWidth: Math.min(strip.tabs.count * (strip.tabWidth + spacing), Math.max(0, strip.tabsArea))
             Layout.fillHeight: true
             Layout.topMargin: Kirigami.Units.smallSpacing
             Layout.bottomMargin: Kirigami.Units.smallSpacing
@@ -197,6 +207,7 @@ Rectangle {
         }
 
         QQC2.ToolButton {
+            id: newTabButton
             icon.name: "tab-new"
             text: i18nc("@action:button", "Новая вкладка")
             display: QQC2.AbstractButton.IconOnly
@@ -204,6 +215,30 @@ Rectangle {
             QQC2.ToolTip.text: text + " (Ctrl+T)"
             QQC2.ToolTip.visible: hovered
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+
+        // Пустое место справа от вкладок: перетаскивание окна, двойной
+        // щелчок — развернуть, как у заголовка окна.
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            DragHandler {
+                enabled: strip.frameless
+                target: null
+                onActiveChanged: if (active) strip.appWindow.startSystemMove()
+            }
+            TapHandler {
+                enabled: strip.frameless
+                onDoubleTapped: strip.appWindow.visibility === Window.Maximized ? strip.appWindow.showNormal() : strip.appWindow.showMaximized()
+            }
+        }
+
+        WindowControls {
+            id: windowControls
+            visible: strip.frameless
+            Layout.fillHeight: true
+            appWindow: strip.appWindow
         }
     }
 

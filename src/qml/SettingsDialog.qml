@@ -11,6 +11,9 @@ import org.armbrowser
 Kirigami.Dialog {
     id: dialog
 
+    // Каким окно запущено сейчас (вкладки в заголовке или нет).
+    property bool appWindowFrameless: false
+
     title: i18nc("@title:window", "Настройки")
     standardButtons: Kirigami.Dialog.Close
     preferredWidth: Kirigami.Units.gridUnit * 30
@@ -36,6 +39,30 @@ Kirigami.Dialog {
 
         Kirigami.FormLayout {
             Layout.fillWidth: true
+
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: i18nc("@title:group", "Окно")
+            }
+            QQC2.CheckBox {
+                Kirigami.FormData.label: i18nc("@label", "Вид:")
+                text: i18nc("@option:check", "Вкладки в заголовке окна")
+                checked: AppSettings.tabsInTitleBar
+                onToggled: AppSettings.tabsInTitleBar = checked
+            }
+            QQC2.Label {
+                visible: AppSettings.tabsInTitleBar !== appWindowFrameless
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 18
+                wrapMode: Text.Wrap
+                font: Kirigami.Theme.smallFont
+                text: i18nc("@info", "Изменение вступит в силу после перезапуска браузера.")
+            }
+            QQC2.CheckBox {
+                text: i18nc("@option:check", "Показывать панель закладок (Ctrl+Shift+B)")
+                checked: AppSettings.showBookmarksBar
+                onToggled: AppSettings.showBookmarksBar = checked
+            }
 
             Kirigami.Separator {
                 Kirigami.FormData.isSection: true
