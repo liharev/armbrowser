@@ -11,7 +11,13 @@ import org.armbrowser
 QQC2.ToolButton {
     id: button
 
-    visible: Downloads.count > 0
+    // Появляется после первой загрузки (список хранится между запусками)
+    // и на время, пока открыт список.
+    visible: Downloads.count > 0 || list.visible
+
+    function openList() {
+        list.open();
+    }
     icon.name: Downloads.activeCount > 0 ? "download" : "folder-download"
     text: Downloads.activeCount > 0
           ? i18nc("@action:button %1 is number of active downloads", "Загрузки (%1)", Downloads.activeCount)
@@ -70,6 +76,14 @@ QQC2.ToolButton {
             Kirigami.Heading {
                 level: 4
                 text: i18nc("@title", "Загрузки")
+            }
+
+            QQC2.Label {
+                visible: Downloads.count === 0
+                Layout.fillWidth: true
+                text: i18nc("@info:placeholder", "Загрузок пока нет. Скачанные файлы появятся здесь и в папке «Загрузки».")
+                wrapMode: Text.Wrap
+                opacity: 0.7
             }
 
             ListView {
@@ -163,12 +177,21 @@ QQC2.ToolButton {
                 }
             }
 
+            RowLayout {
+                Layout.fillWidth: true
+                QQC2.Button {
+                    icon.name: "folder-download"
+                    text: i18nc("@action:button", "Открыть папку загрузок")
+                    onClicked: Downloads.openDownloadsFolder()
+                }
+                Item { Layout.fillWidth: true }
             QQC2.Button {
                 Layout.alignment: Qt.AlignRight
                 visible: Downloads.count > Downloads.activeCount
                 icon.name: "edit-clear-history"
                 text: i18nc("@action:button", "Очистить список")
                 onClicked: Downloads.clearInactive()
+            }
             }
         }
     }

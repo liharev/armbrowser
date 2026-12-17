@@ -59,6 +59,7 @@ public:
     Q_INVOKABLE void openFolder(int index);
     Q_INVOKABLE void remove(int index);
     Q_INVOKABLE void clearInactive();
+    Q_INVOKABLE void openDownloadsFolder();
 
 Q_SIGNALS:
     void countChanged();
@@ -82,6 +83,9 @@ private:
     };
 
     int indexOf(WebKitDownload*) const;
+    // Завершённые загрузки (последние 50) хранятся между запусками.
+    void load();
+    void save() const;
     void changed(int row);
     static QString uniquePath(const QString& dir, const QString& fileName);
 

@@ -17,9 +17,11 @@ Kirigami.Dialog {
     padding: Kirigami.Units.largeSpacing
 
     readonly property var searchEngines: [
-        { name: "DuckDuckGo", url: "https://duckduckgo.com/?q=%s" },
-        { name: i18nc("@item:inlistbox search engine", "Яндекс"), url: "https://yandex.ru/search/?text=%s" },
         { name: "Google", url: "https://www.google.com/search?q=%s" },
+        { name: i18nc("@item:inlistbox search engine", "Яндекс"), url: "https://yandex.ru/search/?text=%s" },
+        { name: "Perplexity", url: "https://www.perplexity.ai/search?q=%s" },
+        { name: "DuckDuckGo", url: "https://duckduckgo.com/?q=%s" },
+        { name: "Bing", url: "https://www.bing.com/search?q=%s" },
         { name: "Startpage", url: "https://www.startpage.com/do/search?q=%s" },
     ]
 
@@ -51,6 +53,33 @@ Kirigami.Dialog {
             Kirigami.Separator {
                 Kirigami.FormData.isSection: true
                 Kirigami.FormData.label: i18nc("@title:group", "Сеть")
+            }
+            QQC2.ComboBox {
+                Kirigami.FormData.label: i18nc("@label:listbox", "Представляться как:")
+                model: [
+                    i18nc("@item:inlistbox browser", "Safari (рекомендуется: тот же движок)"),
+                    "Google Chrome",
+                    "Mozilla Firefox",
+                    i18nc("@item:inlistbox browser", "Яндекс Браузер"),
+                    "Opera",
+                    i18nc("@item:inlistbox", "Своя строка"),
+                ]
+                currentIndex: NetworkSettings.identity
+                onActivated: index => NetworkSettings.identity = index
+            }
+            QQC2.TextField {
+                Kirigami.FormData.label: i18nc("@label:textbox", "User-Agent:")
+                visible: NetworkSettings.identity === NetworkSettings.CustomIdentity
+                Layout.fillWidth: true
+                text: NetworkSettings.customUserAgent
+                onEditingFinished: NetworkSettings.customUserAgent = text
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 18
+                wrapMode: Text.Wrap
+                font: Kirigami.Theme.smallFont
+                text: i18nc("@info", "Некоторые сервисы работают только с определёнными браузерами. Изменение действует на страницы после их перезагрузки.")
             }
             QQC2.ComboBox {
                 Kirigami.FormData.label: i18nc("@label:listbox", "Прокси:")

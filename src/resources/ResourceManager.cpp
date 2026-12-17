@@ -416,9 +416,18 @@ void ResourceManager::sampleSystem(double dt)
         m_memoryUsed = rss;
     }
 
+    // Бюджет — сколько браузер может занять, не отнимая память у других
+    // программ. По нему решается, пускать ли новую вкладку.
+    m_systemAvailable = available;
     const quint64 cap = memoryCapBytes();
     const quint64 reachable = m_memoryUsed + (available > m_systemReserve ? available - m_systemReserve : 0);
     m_memoryBudget = qMax(kMinBudget, qMin(cap, reachable));
+    if (m_cgroup.isActive()) {
+        const auto ui = m_cgroup.memoryStat(QStringLiteral("ui"));
+        const quint64 uiCurrent = m_cgroup.memoryCurrent(QStringLiteral("ui")).value_or(0);
+        const quint64 uiFile = ui.value("file") > ui.value("shmem") ? ui.value("file") - ui.value("shmem") : 0;
+        m_uiMemory = uiCurrent > uiFile ? uiCurrent - uiFile : uiCurrent;
+    }
 
     if (auto usage = m_cgroup.cpuUsageUsec()) {
         if (m_lastBrowserCpuUsec)
@@ -550,6 +559,10 @@ void ResourceManager::sampleGroups(double dt)
         ++it;
     }
 
+    m_pagesMemory = 0;
+    for (const Group& g : std::as_const(m_groups))
+        m_pagesMemory += g.memory;
+
     // Пиковое потребление сайтов — для оценки следующих открытий.
     if (!m_tabs)
         return;
@@ -574,14 +587,23 @@ void ResourceManager::sampleGroups(double dt)
 
 void ResourceManager::computeLoad()
 {
-    const double memPct = m_memoryBudget ? 100.0 * double(m_memoryUsed) / double(m_memoryBudget) : 0;
+    // Индикатор показывает, какую часть своего предела браузер занял: так
+    // число отражает аппетит самого браузера. Раньше делили на бюджет,
+    // который сжимается, когда память заняли другие программы, и при
+    // 140 МБ занятой памяти индикатор показывал больше половины.
+    const quint64 cap = memoryCapBytes();
+    const double memPct = cap ? 100.0 * double(m_memoryUsed) / double(cap) : 0;
     const double cpuPct = m_cpuCores ? 100.0 * m_cpuCoresUsed / m_cpuCores : 0;
     m_load = qBound(0, int(std::max(memPct, cpuPct) + 0.5), 999);
 
+    // Нехватка памяти в системе — отдельное состояние: браузер в ней может
+    // быть и не виноват, но уступать всё равно должен (фоновые вкладки).
+    m_systemMemoryLow = m_systemAvailable < m_systemReserve;
+
     Level level = Normal;
-    if (m_load >= kCriticalLoad || m_memoryPressure >= 20)
+    if (m_load >= kCriticalLoad || m_memoryPressure >= 20 || m_systemAvailable < m_systemReserve / 2)
         level = Critical;
-    else if (m_load >= kWarningLoad || m_memoryPressure >= 5 || m_cpuPressure >= 50)
+    else if (m_load >= kWarningLoad || m_memoryPressure >= 5 || m_cpuPressure >= 50 || m_systemMemoryLow)
         level = Warning;
     m_level = level;
 }
@@ -647,7 +669,10 @@ void ResourceManager::applyPolicy()
 
     // Критическая нехватка: выгружаем самую давнюю фоновую вкладку, не чаще
     // раза в 3 секунды, чтобы успели освободиться ресурсы.
-    if (m_level == Critical && m_memoryUsed > m_memoryBudget * 95 / 100
+    // Выгружаем, только если система действительно задыхается (PSI): до
+    // этого фоновые вкладки заморожены и вытеснены в swap, а выгрузка
+    // стоит повторной загрузки страницы.
+    if (m_level == Critical && m_memoryPressure >= 10 && m_memoryUsed > m_memoryBudget * 95 / 100
         && (!m_lastForcedUnload.isValid() || m_lastForcedUnload.secsTo(now) >= 3)) {
         int oldest = -1;
         for (int i = 0; i < m_tabs->rowCount(); ++i) {

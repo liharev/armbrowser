@@ -4,7 +4,12 @@
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
 #include <QQmlEngine>
 #include <QStandardPaths>
 
@@ -28,6 +33,54 @@ DownloadModel::DownloadModel(QObject* parent)
 {
     connect(this, &QAbstractItemModel::rowsInserted, this, &DownloadModel::countChanged);
     connect(this, &QAbstractItemModel::rowsRemoved, this, &DownloadModel::countChanged);
+    load();
+}
+
+static QString downloadsPath()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(dir);
+    return dir + QStringLiteral("/downloads.json");
+}
+
+void DownloadModel::load()
+{
+    QFile file(downloadsPath());
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    for (const QJsonValue& v : QJsonDocument::fromJson(file.readAll()).array()) {
+        const QJsonObject o = v.toObject();
+        Item item;
+        item.path = o.value(QStringLiteral("path")).toString();
+        // Файл удалили или перенесли — в списке он не нужен.
+        if (item.path.isEmpty() || !QFileInfo::exists(item.path))
+            continue;
+        item.fileName = QFileInfo(item.path).fileName();
+        item.source = QUrl(o.value(QStringLiteral("source")).toString());
+        item.state = Finished;
+        item.progress = 1;
+        item.received = quint64(QFileInfo(item.path).size());
+        item.total = item.received;
+        m_items.append(std::move(item));
+    }
+}
+
+void DownloadModel::save() const
+{
+    QJsonArray array;
+    for (const Item& item : m_items) {
+        if (item.state != Finished || array.size() >= 50)
+            continue;
+        array.append(QJsonObject {
+            { QStringLiteral("path"), item.path },
+            { QStringLiteral("source"), item.source.toString() },
+        });
+    }
+    QSaveFile file(downloadsPath());
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(QJsonDocument(array).toJson(QJsonDocument::Compact));
+        file.commit();
+    }
 }
 
 int DownloadModel::rowCount(const QModelIndex& parent) const
@@ -196,6 +249,7 @@ void DownloadModel::onFinished(WebKitDownload* download, DownloadModel* self)
     if (item.state == InProgress) {
         item.state = Finished;
         item.progress = 1;
+        self->save();
     }
     self->changed(row);
 }
@@ -238,11 +292,13 @@ void DownloadModel::remove(int index)
     if (index < 0 || index >= m_items.size())
         return;
     cancel(index);
-    g_signal_handlers_disconnect_by_data(m_items.at(index).download.get(), this);
+    if (m_items.at(index).download)
+        g_signal_handlers_disconnect_by_data(m_items.at(index).download.get(), this);
     beginRemoveRows(QModelIndex(), index, index);
     m_items.removeAt(index);
     endRemoveRows();
     Q_EMIT activeChanged();
+    save();
 }
 
 void DownloadModel::clearInactive()
@@ -251,4 +307,12 @@ void DownloadModel::clearInactive()
         if (m_items.at(i).state != InProgress)
             remove(i);
     }
+}
+
+void DownloadModel::openDownloadsFolder()
+{
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (dir.isEmpty())
+        dir = QDir::homePath();
+    QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
 }

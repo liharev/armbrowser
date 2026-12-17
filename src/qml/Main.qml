@@ -57,6 +57,14 @@ Kirigami.AbstractApplicationWindow {
             toolBar.focusAddress();
     }
 
+    function currentView() {
+        return tabModel.currentView;
+    }
+
+    function showDownloads() {
+        toolBar.showDownloads();
+    }
+
     function currentTabIndex() {
         return tabModel.currentIndex;
     }
@@ -100,6 +108,14 @@ Kirigami.AbstractApplicationWindow {
         spacing: 0
         visible: !root.contentFullscreen
 
+        // Как в Firefox: вкладки сверху, под ними адресная строка с
+        // кнопками, индикатором ресурсов и меню, ниже — панель закладок.
+        TabStrip {
+            Layout.fillWidth: true
+            tabs: tabModel
+            appWindow: root
+        }
+
         BrowserToolBar {
             id: toolBar
             Layout.fillWidth: true
@@ -107,9 +123,8 @@ Kirigami.AbstractApplicationWindow {
             appWindow: root
         }
 
-        TabStrip {
+        BookmarksBar {
             Layout.fillWidth: true
-            tabs: tabModel
             appWindow: root
         }
 
@@ -195,6 +210,7 @@ Kirigami.AbstractApplicationWindow {
     Shortcut { sequence: "Ctrl+D"; onActivated: root.toggleBookmark() }
     Shortcut { sequences: ["Ctrl+Shift+O", "Ctrl+B"]; onActivated: root.showLibrary(0) }
     Shortcut { sequence: "Ctrl+H"; onActivated: root.showLibrary(1) }
+    Shortcut { sequence: "Ctrl+Shift+Y"; onActivated: root.showDownloads() }
     Shortcut { sequences: [StandardKey.AddTab]; onActivated: root.newTab() }
     Shortcut { sequences: [StandardKey.Close]; onActivated: root.closeCurrentTab() }
     Shortcut { sequences: ["Ctrl+L", "Alt+D", "F6"]; onActivated: toolBar.focusAddress() }
@@ -215,9 +231,17 @@ Kirigami.AbstractApplicationWindow {
     }
 
     Component.onCompleted: {
+        // Вкладки прошлого сеанса — в том же порядке; загружается только
+        // активная, остальные — когда их откроют.
+        const restored = tabModel.restoreSession();
         if (startUrls.length === 0) {
-            tabModel.openTab("about:blank", false, -1);
-            toolBar.focusAddress();
+            if (!restored) {
+                tabModel.openTab("about:blank", false, -1);
+                toolBar.focusAddress();
+            }
+        } else if (restored) {
+            for (let i = 0; i < startUrls.length; ++i)
+                tabModel.openTab(startUrls[i], i > 0, tabModel.count - 1);
         } else {
             // Первый адрес открывается сразу, остальные — если помещаются в
             // бюджет, иначе вкладкой без страницы (загрузится при открытии).

@@ -24,10 +24,24 @@ class NetworkSettings : public QObject {
     Q_PROPERTY(QStringList directHosts READ directHosts WRITE setDirectHosts NOTIFY changed)
     // Прокси, который сейчас действует (для показа в настройках).
     Q_PROPERTY(QString effectiveProxy READ effectiveProxy NOTIFY changed)
+    // Каким браузером представляться сайтам.
+    Q_PROPERTY(Identity identity READ identity WRITE setIdentity NOTIFY changed)
+    Q_PROPERTY(QString customUserAgent READ customUserAgent WRITE setCustomUserAgent NOTIFY changed)
+    Q_PROPERTY(QString userAgent READ userAgent NOTIFY changed)
 
 public:
     enum Mode { SystemKde, NoProxy, Custom };
     Q_ENUM(Mode)
+    // Порядок совпадает со списком в настройках.
+    enum Identity { Safari, Chrome, Firefox, Yandex, Opera, CustomIdentity };
+    Q_ENUM(Identity)
+
+    Identity identity() const { return m_identity; }
+    void setIdentity(Identity);
+    QString customUserAgent() const { return m_customUserAgent; }
+    void setCustomUserAgent(const QString&);
+    // Строка User-Agent для страниц и загрузок.
+    QString userAgent() const;
 
     static NetworkSettings* instance();
     static NetworkSettings* create(QQmlEngine*, QJSEngine*);
@@ -59,6 +73,8 @@ private:
     QStringList kdeNoProxy() const;
 
     Mode m_mode = SystemKde;
+    Identity m_identity = Safari;
+    QString m_customUserAgent;
     QString m_customProxy;
     QStringList m_directHosts;
 };

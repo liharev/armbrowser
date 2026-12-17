@@ -17,6 +17,10 @@ QQC2.ToolBar {
         resourceIndicator.clicked();
     }
 
+    function showDownloads() {
+        downloadsButton.openList();
+    }
+
     function focusAddress() {
         address.forceActiveFocus(Qt.ShortcutFocusReason);
         address.selectAll();
@@ -188,7 +192,9 @@ QQC2.ToolBar {
             }
         }
 
-        DownloadsButton {}
+        DownloadsButton {
+            id: downloadsButton
+        }
 
         // Загрузка ресурсов, выделенных браузеру: всегда на виду, рядом с меню.
         ResourceIndicator {
@@ -255,6 +261,11 @@ QQC2.ToolBar {
                         checked = Qt.binding(() => direct);
                         bar.view.reload();
                     }
+                }
+                QQC2.MenuItem {
+                    icon.name: "folder-download"
+                    text: i18nc("@action:inmenu", "Загрузки")
+                    onTriggered: bar.showDownloads()
                 }
                 QQC2.MenuItem {
                     icon.name: "bookmarks"

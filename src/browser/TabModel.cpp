@@ -3,9 +3,129 @@
 
 #include "webview/ArmWebView.h"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QStandardPaths>
+
 TabModel::TabModel(QObject* parent)
     : QAbstractListModel(parent)
 {
+    m_sessionTimer.setSingleShot(true);
+    m_sessionTimer.setInterval(2000);
+    connect(&m_sessionTimer, &QTimer::timeout, this, &TabModel::saveSession);
+    connect(this, &QAbstractItemModel::rowsInserted, this, &TabModel::scheduleSessionSave);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, &TabModel::scheduleSessionSave);
+    connect(this, &QAbstractItemModel::rowsMoved, this, &TabModel::scheduleSessionSave);
+    connect(this, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex&, const QModelIndex&, const QList<int>& roles) {
+        if (roles.isEmpty() || roles.contains(UrlRole) || roles.contains(TitleRole))
+            scheduleSessionSave();
+    });
+    connect(this, &TabModel::currentIndexChanged, this, &TabModel::scheduleSessionSave);
+    // Последнюю вкладку закрывают вместе с окном: сеанс сохраняем раньше,
+    // иначе при следующем запуске не останется ни одной вкладки.
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
+        if (m_sessionTimer.isActive())
+            saveSession();
+    });
+}
+
+void TabModel::scheduleSessionSave()
+{
+    if (m_restoring)
+        return;
+    if (m_tabs.isEmpty()) {
+        // Закрыли последнюю вкладку (а с ней и окно): в следующий раз
+        // начинаем с чистого листа, а не с закрытых вкладок.
+        m_sessionTimer.stop();
+        saveSession();
+        return;
+    }
+    m_sessionTimer.start();
+}
+
+static QString sessionPath()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(dir);
+    return dir + QStringLiteral("/session.json");
+}
+
+void TabModel::saveSession() const
+{
+    QJsonArray tabs;
+    for (const Tab& tab : m_tabs) {
+        const QUrl url = tab.url.isEmpty() ? tab.initialUrl : tab.url;
+        tabs.append(QJsonObject {
+            { QStringLiteral("url"), url.toString() },
+            { QStringLiteral("title"), tab.title },
+        });
+    }
+    const QJsonObject root {
+        { QStringLiteral("tabs"), tabs },
+        { QStringLiteral("current"), m_current },
+    };
+    QSaveFile file(sessionPath());
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+        file.commit();
+    }
+}
+
+bool TabModel::restoreSession()
+{
+    QFile file(sessionPath());
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonArray tabs = root.value(QStringLiteral("tabs")).toArray();
+    if (tabs.isEmpty())
+        return false;
+    const int current = qBound(0, root.value(QStringLiteral("current")).toInt(), int(tabs.size()) - 1);
+
+    // Загружается только активная вкладка, остальные — по мере открытия:
+    // десяток сайтов разом на старте занял бы весь бюджет памяти.
+    m_restoring = true;
+    beginInsertRows(QModelIndex(), int(m_tabs.size()), int(m_tabs.size() + tabs.size()) - 1);
+    for (int i = 0; i < tabs.size(); ++i) {
+        const QJsonObject o = tabs.at(i).toObject();
+        Tab tab;
+        tab.uid = m_nextUid++;
+        tab.url = QUrl(o.value(QStringLiteral("url")).toString());
+        tab.initialUrl = tab.url;
+        tab.title = o.value(QStringLiteral("title")).toString();
+        tab.unloaded = i != current;
+        tab.lastActive = QDateTime::currentDateTimeUtc();
+        m_tabs.append(std::move(tab));
+    }
+    endInsertRows();
+    Q_EMIT countChanged();
+    m_restoring = false;
+    m_current = -1;
+    setCurrentIndex(current);
+    return true;
+}
+
+QUrl TabModel::loadUrl(int uid) const
+{
+    const int i = indexOfUid(uid);
+    if (i < 0)
+        return {};
+    const Tab& tab = m_tabs.at(i);
+    return tab.initialUrl.isEmpty() ? tab.url : tab.initialUrl;
+}
+
+void TabModel::setTitle(int uid, const QString& title)
+{
+    const int i = indexOfUid(uid);
+    if (i < 0 || m_tabs.at(i).title == title)
+        return;
+    m_tabs[i].title = title;
+    Q_EMIT dataChanged(index(i), index(i), { TitleRole, Qt::DisplayRole });
 }
 
 int TabModel::rowCount(const QModelIndex& parent) const
@@ -236,8 +356,9 @@ void TabModel::setUnloaded(int index, bool unloaded)
     if (unloaded)
         Q_EMIT tabAboutToRelease(tab.uid);
     tab.unloaded = unloaded;
-    if (!unloaded)
-        tab.initialUrl = tab.url; // страница загрузится заново по последнему адресу
+    // Страница загрузится заново по последнему адресу вкладки.
+    if (!tab.url.isEmpty())
+        tab.initialUrl = tab.url;
     Q_EMIT dataChanged(this->index(index), this->index(index), { UnloadedRole, InitialUrlRole });
 }
 

@@ -27,6 +27,8 @@ public:
 
     // Прокси сетевой сессии по NetworkSettings.
     void applyProxySettings();
+    // Идентификация браузера (User-Agent) по NetworkSettings.
+    void applyUserAgent();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

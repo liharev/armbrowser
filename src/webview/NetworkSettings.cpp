@@ -31,6 +31,48 @@ NetworkSettings::NetworkSettings(QObject* parent)
     m_mode = static_cast<Mode>(qBound(0, group.readEntry("ProxyMode", int(SystemKde)), int(Custom)));
     m_customProxy = group.readEntry("CustomProxy", QString());
     m_directHosts = group.readEntry("DirectHosts", QStringList());
+    m_identity = static_cast<Identity>(qBound(0, group.readEntry("Identity", int(Safari)), int(CustomIdentity)));
+    m_customUserAgent = group.readEntry("CustomUserAgent", QString());
+}
+
+void NetworkSettings::setIdentity(Identity identity)
+{
+    if (identity == m_identity)
+        return;
+    m_identity = identity;
+    save();
+}
+
+void NetworkSettings::setCustomUserAgent(const QString& ua)
+{
+    if (ua.trimmed() == m_customUserAgent)
+        return;
+    m_customUserAgent = ua.trimmed();
+    save();
+}
+
+QString NetworkSettings::userAgent() const
+{
+    // Версии — как у Firefox и Chromium, установленных на плате (декабрь 2026).
+    // Движок — WebKit, поэтому по умолчанию браузер представляется Safari:
+    // сайты тогда отдают код, проверенный на WebKit.
+    switch (m_identity) {
+    case CustomIdentity:
+        if (!m_customUserAgent.isEmpty())
+            return m_customUserAgent;
+        [[fallthrough]];
+    case Safari:
+        return QStringLiteral("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15");
+    case Chrome:
+        return QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36");
+    case Firefox:
+        return QStringLiteral("Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0");
+    case Yandex:
+        return QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 YaBrowser/26.10.0.0 Safari/537.36");
+    case Opera:
+        return QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 OPR/170.0.0.0");
+    }
+    return {};
 }
 
 void NetworkSettings::save()
@@ -39,8 +81,11 @@ void NetworkSettings::save()
     group.writeEntry("ProxyMode", int(m_mode));
     group.writeEntry("CustomProxy", m_customProxy);
     group.writeEntry("DirectHosts", m_directHosts);
+    group.writeEntry("Identity", int(m_identity));
+    group.writeEntry("CustomUserAgent", m_customUserAgent);
     group.sync();
     WebEngine::instance()->applyProxySettings();
+    WebEngine::instance()->applyUserAgent();
     Q_EMIT changed();
 }
 

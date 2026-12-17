@@ -100,10 +100,11 @@ QQC2.ToolButton {
     Text {
         id: tooltipText
         visible: false
-        text: i18nc("@info:tooltip", "Браузер использует %1 % выделенных ресурсов.\nПамять: %2 из %3\nПроцессор: %4 из %5 ядер",
+        text: i18nc("@info:tooltip", "Браузер использует %1 % своего предела.\nПамять: %2 из %3\nПроцессор: %4 из %5 ядер",
                     indicator.load,
-                    indicator.formatBytes(Resources.memoryUsed), indicator.formatBytes(Resources.memoryBudget),
+                    indicator.formatBytes(Resources.memoryUsed), indicator.formatBytes(Resources.memoryCap),
                     indicator.formatCores(Resources.cpuCoresUsed), Resources.cpuCores)
+              + (Resources.systemMemoryLow ? "\n" + i18nc("@info:tooltip", "В системе мало свободной памяти: фоновые вкладки заморожены.") : "")
     }
 
     QQC2.Popup {
@@ -134,17 +135,31 @@ QQC2.ToolButton {
 
                 QQC2.Label {
                     Kirigami.FormData.label: i18nc("@label", "Память:")
-                    text: i18nc("@info %1 used %2 budget %3 cap", "%1 из %2 (предел %3)",
-                                indicator.formatBytes(Resources.memoryUsed),
-                                indicator.formatBytes(Resources.memoryBudget),
-                                indicator.formatBytes(Resources.memoryCap))
+                    text: i18nc("@info %1 used %2 cap", "%1 из %2", indicator.formatBytes(Resources.memoryUsed), indicator.formatBytes(Resources.memoryCap))
+                }
+                QQC2.Label {
+                    Kirigami.FormData.label: i18nc("@label", "   страницы:")
+                    text: indicator.formatBytes(Resources.pagesMemory)
+                    opacity: 0.8
+                }
+                QQC2.Label {
+                    Kirigami.FormData.label: i18nc("@label", "   интерфейс и сеть:")
+                    text: indicator.formatBytes(Resources.uiMemory)
+                    opacity: 0.8
+                }
+                QQC2.Label {
+                    Kirigami.FormData.label: i18nc("@label", "Свободно в системе:")
+                    text: Resources.systemMemoryLow
+                          ? i18nc("@info %1 size", "%1 — мало, фоновые вкладки заморожены", indicator.formatBytes(Resources.systemAvailable))
+                          : indicator.formatBytes(Resources.systemAvailable)
+                    color: Resources.systemMemoryLow ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.textColor
                 }
                 QQC2.Label {
                     Kirigami.FormData.label: i18nc("@label", "Процессор:")
                     text: i18nc("@info", "%1 из %2 ядер", indicator.formatCores(Resources.cpuCoresUsed), Resources.cpuCores)
                 }
                 QQC2.Label {
-                    Kirigami.FormData.label: i18nc("@label", "Видеопамять:")
+                    Kirigami.FormData.label: i18nc("@label", "   из них видеопамять:")
                     text: indicator.formatBytes(Resources.gpuMemory)
                 }
                 QQC2.Label {

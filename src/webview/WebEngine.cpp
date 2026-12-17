@@ -97,6 +97,7 @@ WebEngine::WebEngine()
     webkit_settings_set_enable_mediasource(m_settings.get(), TRUE);
     webkit_settings_set_enable_page_cache(m_settings.get(), TRUE);
     webkit_settings_set_javascript_can_open_windows_automatically(m_settings.get(), FALSE);
+    applyUserAgent();
 }
 
 WPEDisplay* WebEngine::display()
@@ -122,6 +123,12 @@ WPEDisplay* WebEngine::display()
     // Смена шрифта приложения приходит событием (сигнал fontChanged устарел).
     qGuiApp->installEventFilter(this);
     return m_display.get();
+}
+
+void WebEngine::applyUserAgent()
+{
+    if (m_settings)
+        webkit_settings_set_user_agent(m_settings.get(), NetworkSettings::instance()->userAgent().toUtf8().constData());
 }
 
 void WebEngine::applyProxySettings()

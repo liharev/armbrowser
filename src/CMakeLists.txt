@@ -19,6 +19,7 @@ qt_add_qml_module(armbrowser
         qml/DownloadsButton.qml
         qml/SettingsDialog.qml
         qml/LibraryDialog.qml
+        qml/BookmarksBar.qml
     SOURCES
         webview/GRef.h
         webview/ArmDisplayQt.h webview/ArmDisplayQt.cpp
@@ -30,6 +31,7 @@ qt_add_qml_module(armbrowser
         browser/UrlUtils.h browser/UrlUtils.cpp
         browser/DownloadModel.h browser/DownloadModel.cpp
         browser/History.h browser/History.cpp
+        browser/Favicons.h browser/Favicons.cpp
         resources/CgroupScope.h resources/CgroupScope.cpp
         resources/ResourceManager.h resources/ResourceManager.cpp
         adblock/FilterConverter.h adblock/FilterConverter.cpp
@@ -79,6 +81,12 @@ set_target_properties(armbrowser-extension PROPERTIES
 )
 install(TARGETS armbrowser-extension DESTINATION ${ARMBROWSER_EXTENSIONS_INSTALL_DIR})
 install(FILES org.armbrowser.ArmBrowser.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+install(FILES icons/org.armbrowser.ArmBrowser.svg icons/org.armbrowser.ArmBrowser-symbolic.svg
+    DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/scalable/apps)
+qt_add_resources(armbrowser "icons"
+    PREFIX "/"
+    FILES icons/org.armbrowser.ArmBrowser.svg
+)
 # Учёт времени GPU по процессам (индикатор ресурсов показывает долю браузера).
 install(FILES ../packaging/udev/70-armbrowser-gpu-profiling.rules DESTINATION lib/udev/rules.d)
 

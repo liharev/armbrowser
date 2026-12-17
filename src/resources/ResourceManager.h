@@ -44,6 +44,11 @@ class ResourceManager : public QObject {
     Q_PROPERTY(int gpuLoad READ gpuLoad NOTIFY statsChanged)             // % (-1 — неизвестно)
     Q_PROPERTY(bool gpuLoadIsBrowserOnly READ gpuLoadIsBrowserOnly NOTIFY statsChanged)
     Q_PROPERTY(qreal memoryPressure READ memoryPressure NOTIFY statsChanged) // PSI some avg10, %
+    // Разбивка занятой памяти и состояние системы.
+    Q_PROPERTY(qreal pagesMemory READ pagesMemory NOTIFY statsChanged)
+    Q_PROPERTY(qreal uiMemory READ uiMemory NOTIFY statsChanged)
+    Q_PROPERTY(qreal systemAvailable READ systemAvailable NOTIFY statsChanged)
+    Q_PROPERTY(bool systemMemoryLow READ systemMemoryLow NOTIFY statsChanged)
     Q_PROPERTY(qreal cpuPressure READ cpuPressure NOTIFY statsChanged)
     Q_PROPERTY(bool cgroupsActive READ cgroupsActive CONSTANT)
     Q_PROPERTY(QString cgroupsError READ cgroupsError CONSTANT)
@@ -76,6 +81,10 @@ public:
     int gpuLoad() const { return m_gpuLoad; }
     bool gpuLoadIsBrowserOnly() const { return m_gpuBrowserOnly; }
     qreal memoryPressure() const { return m_memoryPressure; }
+    qreal pagesMemory() const { return qreal(m_pagesMemory); }
+    qreal uiMemory() const { return qreal(m_uiMemory); }
+    qreal systemAvailable() const { return qreal(m_systemAvailable); }
+    bool systemMemoryLow() const { return m_systemMemoryLow; }
     qreal cpuPressure() const { return m_cpuPressure; }
     bool cgroupsActive() const { return m_cgroup.isActive(); }
     QString cgroupsError() const { return m_cgroup.lastError(); }
@@ -169,6 +178,10 @@ private:
     quint64 m_totalRam = 0;
     quint64 m_memoryUsed = 0;
     quint64 m_memoryBudget = 0;
+    quint64 m_systemAvailable = 0;
+    quint64 m_pagesMemory = 0;
+    quint64 m_uiMemory = 0;
+    bool m_systemMemoryLow = false;
     quint64 m_lastBrowserCpuUsec = 0;
     double m_cpuCoresUsed = 0;
     qreal m_gpuMemory = -1;

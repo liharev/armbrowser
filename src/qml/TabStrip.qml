@@ -1,97 +1,220 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Полоса вкладок в верхней части окна, как в Firefox: значок сайта,
+// заголовок, кнопка закрытия; активная вкладка — приподнятая плашка.
+// Вкладки перетаскиваются мышью для изменения порядка.
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.armbrowser
 
-RowLayout {
+Rectangle {
     id: strip
 
     required property TabModel tabs
     required property var appWindow
 
-    spacing: 0
+    implicitHeight: Kirigami.Units.gridUnit * 2 + Kirigami.Units.smallSpacing * 2
+    // Полоса вкладок темнее панели адреса — как в Firefox и Plasma.
+    color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.06)
 
-    QQC2.TabBar {
-        id: bar
-        Layout.fillWidth: true
-        currentIndex: strip.tabs.currentIndex
-        onCurrentIndexChanged: strip.tabs.currentIndex = currentIndex
+    readonly property real tabWidth: Math.max(Kirigami.Units.gridUnit * 5,
+        Math.min(Kirigami.Units.gridUnit * 13, (list.width - Kirigami.Units.smallSpacing) / Math.max(1, tabs.count)))
 
-        Repeater {
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: Kirigami.Units.smallSpacing
+        anchors.rightMargin: Kirigami.Units.smallSpacing
+        spacing: Kirigami.Units.smallSpacing
+
+        ListView {
+            id: list
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.topMargin: Kirigami.Units.smallSpacing
+            Layout.bottomMargin: Kirigami.Units.smallSpacing
+            orientation: ListView.Horizontal
+            spacing: Math.round(Kirigami.Units.smallSpacing / 2)
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            // Прокрутка колесом, когда вкладок больше, чем помещается.
+            interactive: contentWidth > width
             model: strip.tabs
-            delegate: QQC2.TabButton {
-                id: tabButton
+            currentIndex: strip.tabs.currentIndex
+            highlightFollowsCurrentItem: false
+            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+
+            // Плавный сдвиг соседних вкладок при перетаскивании.
+            moveDisplaced: Transition {
+                NumberAnimation { properties: "x"; duration: Kirigami.Units.shortDuration }
+            }
+            add: Transition {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Kirigami.Units.shortDuration }
+            }
+
+            delegate: Item {
+                id: slot
                 required property int index
                 required property string title
+                required property url url
                 required property bool loading
                 required property bool playingAudio
                 required property bool unloaded
 
-                width: Math.max(Kirigami.Units.gridUnit * 6,
-                                Math.min(Kirigami.Units.gridUnit * 14, bar.width / Math.max(1, strip.tabs.count)))
-                // Текст рисует собственный contentItem. Свойство text оставлено
-                // пустым: стиль Plasma рисует его ещё раз в фоне кнопки.
+                readonly property bool current: index === strip.tabs.currentIndex
                 readonly property string tabTitle: title || i18nc("@title:tab", "Новая вкладка")
-                text: ""
-                Accessible.name: tabTitle
-                QQC2.ToolTip.text: unloaded ? i18nc("@info:tooltip", "%1\nВыгружена для экономии памяти — откроется заново при переходе", tabTitle) : tabTitle
-                QQC2.ToolTip.visible: hovered
+
+                width: strip.tabWidth
+                height: ListView.view.height
+
+                QQC2.ToolTip.text: unloaded ? i18nc("@info:tooltip", "%1\nВыгружена для экономии памяти — загрузится при открытии", tabTitle) : tabTitle
+                QQC2.ToolTip.visible: hover.hovered && !drag.active
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
 
-                contentItem: RowLayout {
-                    spacing: Kirigami.Units.smallSpacing
+                Accessible.role: Accessible.PageTab
+                Accessible.name: tabTitle
+                Accessible.selected: current
 
-                    QQC2.BusyIndicator {
-                        visible: tabButton.loading
-                        running: visible
-                        Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                        Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                // Сама вкладка; при перетаскивании отрывается от слота.
+                Rectangle {
+                    id: body
+                    width: slot.width
+                    height: slot.height
+                    radius: Kirigami.Units.cornerRadius
+                    color: slot.current ? Kirigami.Theme.backgroundColor
+                         : hover.hovered ? Kirigami.ColorUtils.linearInterpolation(strip.color, Kirigami.Theme.textColor, 0.08)
+                         : "transparent"
+                    border.width: slot.current ? 1 : 0
+                    border.color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.2)
+                    // Плашка активной вкладки не только цветом: тень-обводка и жирный текст.
+                    z: drag.active ? 10 : 0
+                    opacity: drag.active ? 0.9 : 1
+
+                    Drag.active: drag.active
+                    Drag.hotSpot.x: width / 2
+
+                    states: State {
+                        when: drag.active
+                        ParentChange { target: body; parent: list.contentItem }
                     }
-                    Kirigami.Icon {
-                        visible: !tabButton.loading && (tabButton.playingAudio || tabButton.unloaded)
-                        source: tabButton.playingAudio ? "audio-volume-high" : "media-playback-paused"
-                        Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                        Layout.preferredHeight: Kirigami.Units.iconSizes.small
-                    }
-                    QQC2.Label {
-                        Layout.fillWidth: true
-                        text: tabButton.tabTitle
-                        elide: Text.ElideRight
-                        // Выгруженная вкладка — приглушённым цветом и значком (не только цветом).
-                        color: tabButton.unloaded ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.textColor
-                    }
-                    QQC2.ToolButton {
-                        icon.name: "tab-close"
-                        icon.width: Kirigami.Units.iconSizes.small
-                        icon.height: Kirigami.Units.iconSizes.small
-                        text: i18nc("@action:button", "Закрыть вкладку")
-                        display: QQC2.AbstractButton.IconOnly
-                        flat: true
-                        padding: 0
-                        Layout.preferredWidth: Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing * 2
-                        Layout.preferredHeight: Layout.preferredWidth
-                        onClicked: strip.tabs.closeTab(tabButton.index)
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: Kirigami.Units.smallSpacing * 2
+                        anchors.rightMargin: Kirigami.Units.smallSpacing
+                        spacing: Kirigami.Units.smallSpacing
+
+                        QQC2.BusyIndicator {
+                            visible: slot.loading
+                            running: visible
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                            padding: 0
+                        }
+                        Kirigami.Icon {
+                            visible: !slot.loading
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                            source: {
+                                Favicons.revision;
+                                const icon = Favicons.iconFor(slot.url);
+                                return icon.toString() !== "" ? icon : "globe";
+                            }
+                            fallback: "internet-web-browser"
+                            // Выгруженная вкладка — приглушённая (и с подсказкой).
+                            opacity: slot.unloaded ? 0.5 : 1
+                        }
+                        QQC2.Label {
+                            Layout.fillWidth: true
+                            text: slot.tabTitle
+                            elide: Text.ElideRight
+                            font.weight: slot.current ? Font.DemiBold : Font.Normal
+                            color: slot.unloaded ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.textColor
+                        }
+                        Kirigami.Icon {
+                            visible: slot.playingAudio
+                            source: "audio-volume-high"
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                        }
+                        QQC2.ToolButton {
+                            icon.name: "tab-close"
+                            icon.width: Kirigami.Units.iconSizes.small
+                            icon.height: Kirigami.Units.iconSizes.small
+                            text: i18nc("@action:button", "Закрыть вкладку")
+                            display: QQC2.AbstractButton.IconOnly
+                            flat: true
+                            padding: 0
+                            visible: slot.current || hover.hovered || slot.width > Kirigami.Units.gridUnit * 7
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing * 2
+                            Layout.preferredHeight: Layout.preferredWidth
+                            onClicked: strip.tabs.closeTab(slot.index)
+                            QQC2.ToolTip.text: text + " (Ctrl+W)"
+                            QQC2.ToolTip.visible: hovered
+                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        }
                     }
                 }
 
+                HoverHandler {
+                    id: hover
+                }
+                TapHandler {
+                    acceptedButtons: Qt.LeftButton
+                    onTapped: strip.tabs.currentIndex = slot.index
+                }
                 // Средняя кнопка мыши закрывает вкладку, как в других браузерах.
                 TapHandler {
                     acceptedButtons: Qt.MiddleButton
-                    onTapped: strip.tabs.closeTab(tabButton.index)
+                    onTapped: strip.tabs.closeTab(slot.index)
+                }
+                DragHandler {
+                    id: drag
+                    target: body
+                    yAxis.enabled: false
+                    // Порог, чтобы обычный щелчок не начинал перетаскивание.
+                    dragThreshold: Kirigami.Units.gridUnit
+                    onActiveChanged: {
+                        if (active) {
+                            strip.tabs.currentIndex = slot.index;
+                        } else {
+                            // Вкладка возвращается в свой (уже новый) слот.
+                            body.x = 0;
+                        }
+                    }
+                    onTranslationChanged: {
+                        if (!active)
+                            return;
+                        // Центр перетаскиваемой вкладки над соседним слотом — меняем местами.
+                        const center = body.mapToItem(list.contentItem, body.width / 2, 0).x;
+                        const target = list.indexAt(center, slot.height / 2);
+                        if (target >= 0 && target !== slot.index)
+                            strip.tabs.moveTab(slot.index, target);
+                    }
                 }
             }
         }
+
+        QQC2.ToolButton {
+            icon.name: "tab-new"
+            text: i18nc("@action:button", "Новая вкладка")
+            display: QQC2.AbstractButton.IconOnly
+            onClicked: strip.appWindow.newTab()
+            QQC2.ToolTip.text: text + " (Ctrl+T)"
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
     }
 
-    QQC2.ToolButton {
-        icon.name: "tab-new"
-        text: i18nc("@action:button", "Новая вкладка")
-        display: QQC2.AbstractButton.IconOnly
-        onClicked: strip.appWindow.newTab()
-        QQC2.ToolTip.text: text + " (Ctrl+T)"
-        QQC2.ToolTip.visible: hovered
-        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+    // Прокрутка вкладок колесом мыши.
+    WheelHandler {
+        target: null
+        onWheel: event => {
+            if (strip.tabs.count < 2)
+                return;
+            const step = event.angleDelta.y > 0 ? -1 : 1;
+            strip.tabs.currentIndex = Math.max(0, Math.min(strip.tabs.count - 1, strip.tabs.currentIndex + step));
+        }
     }
 }

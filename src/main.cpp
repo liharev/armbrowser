@@ -32,7 +32,9 @@ int main(int argc, char* argv[])
     about.setOrganizationDomain("armbrowser.local");
     about.setDesktopFileName(QStringLiteral("org.armbrowser.ArmBrowser"));
     KAboutData::setApplicationData(about);
-    QGuiApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("internet-web-browser")));
+    // Свой значок из hicolor; при запуске без установки — из ресурсов.
+    QGuiApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("org.armbrowser.ArmBrowser"),
+        QIcon(QStringLiteral(":/icons/org.armbrowser.ArmBrowser.svg"))));
 
     // Браузер переезжает в собственную cgroup до запуска процессов WebKit,
     // чтобы все они унаследовали лимиты.

@@ -45,8 +45,12 @@ Item {
             adopt: page.adopt
 
             Component.onCompleted: {
-                if (!page.adopt && page.initialUrl.toString() !== "")
-                    url = page.initialUrl;
+                // Адрес берём из модели в момент создания: свойство делегата
+                // initialUrl после выгрузки может обновиться позже, и тогда
+                // вкладка открывалась бы пустой (Telegram, WhatsApp).
+                const target = page.tabs.loadUrl(page.uid);
+                if (!page.adopt && target.toString() !== "")
+                    url = target;
             }
 
             function pushState() {
@@ -55,9 +59,25 @@ Item {
                 if (!loading)
                     History.addVisit(url, title);
             }
+            // Значок сайта для вкладки и закладок: берём адрес из <link rel=icon>
+            // (крупный apple-touch-icon лучше смотрится на экране 1,25×).
+            function requestFavicon() {
+                if (loading || !url.toString().startsWith("http"))
+                    return;
+                const pageUrl = url;
+                runJavaScript("(function(){var l=document.querySelector('link[rel=\\'apple-touch-icon\\']')||document.querySelector('link[rel~=\\'icon\\']');return l?l.href:'';})()",
+                              result => {
+                                  let href = "";
+                                  try { href = JSON.parse(result || '""'); } catch (e) {}
+                                  Favicons.request(pageUrl, href);
+                              });
+            }
             onTitleChanged: pushState()
             onUrlChanged: pushState()
-            onLoadingChanged: pushState()
+            onLoadingChanged: {
+                pushState();
+                requestFavicon();
+            }
             onPlayingAudioChanged: pushState()
 
             onNewWindowRequested: handle => page.tabs.openAdoptedTab(handle, false, page.index)
