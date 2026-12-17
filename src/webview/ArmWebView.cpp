@@ -30,6 +30,9 @@
 #include "WebEngine.h"
 #include "adblock/AdBlocker.h"
 
+#include <KConfigGroup>
+#include <KSharedConfig>
+
 #include <QGuiApplication>
 #include <QQmlEngine>
 #include <QQuickWindow>
@@ -417,10 +420,45 @@ double ArmWebView::zoomFactor() const
     return m_webView ? webkit_web_view_get_zoom_level(m_webView.get()) : 1.0;
 }
 
+// Масштаб запоминается для сайта (как в Firefox): 110 % на одной странице
+// сайта действует и на остальных его страницах, и после перезапуска.
+static QString zoomSiteKey(const QUrl& url)
+{
+    QString host = url.host().toLower();
+    if (host.startsWith(QLatin1String("www.")))
+        host.remove(0, 4);
+    return host;
+}
+
+static double siteZoom(const QUrl& url)
+{
+    const QString key = zoomSiteKey(url);
+    if (key.isEmpty())
+        return 1.0;
+    const KConfigGroup group(KSharedConfig::openStateConfig(), QStringLiteral("SiteZoom"));
+    return group.readEntry(key, 1.0);
+}
+
+static void storeSiteZoom(const QUrl& url, double zoom)
+{
+    const QString key = zoomSiteKey(url);
+    if (key.isEmpty())
+        return;
+    KConfigGroup group(KSharedConfig::openStateConfig(), QStringLiteral("SiteZoom"));
+    if (qFuzzyCompare(zoom, 1.0))
+        group.deleteEntry(key);
+    else
+        group.writeEntry(key, zoom);
+    group.sync();
+}
+
 void ArmWebView::setZoomFactor(double factor)
 {
-    if (m_webView)
-        webkit_web_view_set_zoom_level(m_webView.get(), qBound(0.3, factor, 5.0));
+    if (!m_webView)
+        return;
+    factor = qBound(0.3, factor, 5.0);
+    webkit_web_view_set_zoom_level(m_webView.get(), factor);
+    storeSiteZoom(url(), factor);
 }
 
 void ArmWebView::setActive(bool active)
@@ -786,6 +824,14 @@ void ArmWebView::onLoadChanged(WebKitWebView* webView, WebKitLoadEvent event, Ar
         const char* uri = webkit_web_view_get_uri(webView);
         AdBlocker::instance()->applyForUrl(webkit_web_view_get_user_content_manager(webView),
             QUrl(QString::fromUtf8(uri ? uri : "")));
+    }
+    // Масштаб сайта — до первой отрисовки новой страницы: иначе она
+    // сначала показывается в старом масштабе и потом перерисовывается.
+    if (event == WEBKIT_LOAD_COMMITTED) {
+        const char* uri = webkit_web_view_get_uri(webView);
+        const double zoom = siteZoom(QUrl(QString::fromUtf8(uri ? uri : "")));
+        if (!qFuzzyCompare(webkit_web_view_get_zoom_level(webView), zoom))
+            webkit_web_view_set_zoom_level(webView, zoom);
     }
     if (event == WEBKIT_LOAD_COMMITTED || event == WEBKIT_LOAD_FINISHED)
         Q_EMIT self->historyChanged();

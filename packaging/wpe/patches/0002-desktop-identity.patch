@@ -1,0 +1,37 @@
+--- a/Source/WebCore/page/Navigator.cpp
++++ b/Source/WebCore/page/Navigator.cpp
+@@ -115,6 +115,20 @@
+     if (m_platform.isNull())
+         m_platform = frame->loader().navigatorPlatform();
+ 
++    // armbrowser: navigator.platform должен соответствовать строке User-Agent,
++    // которую выбрал пользователь. Иначе «Safari на Macintosh» с платформой
++    // "Linux aarch64" выглядит для антибот-проверок как подделка, а
++    // "Linux aarch64" сама по себе часто принимается за Android.
++    if (m_platform.isNull()) {
++        const String& agent = userAgent();
++        if (agent.contains("Macintosh"_s))
++            m_platform = "MacIntel"_s;
++        else if (agent.contains("Windows"_s))
++            m_platform = "Win32"_s;
++        else if (agent.contains("Linux x86_64"_s))
++            m_platform = "Linux x86_64"_s;
++    }
++
+     if (m_platform.isNull())
+         m_platform = NavigatorBase::platform();
+     return m_platform;
+--- a/Source/WebCore/platform/PlatformScreen.h
++++ b/Source/WebCore/platform/PlatformScreen.h
+@@ -172,6 +172,11 @@
+ #if ENABLE(TOUCH_EVENTS)
+ #if PLATFORM(GTK)
+ WEBCORE_EXPORT bool screenHasTouchDevice();
++#elif PLATFORM(WPE)
++// armbrowser: браузер для ПК. Сенсорные DOM-атрибуты (ontouchstart) не
++// объявляются, иначе сайты принимают его за телефон. Касания по-прежнему
++// приходят страницам через addEventListener('touchstart').
++constexpr bool screenHasTouchDevice() { return false; }
+ #else
+ constexpr bool screenHasTouchDevice() { return true; }
+ #endif

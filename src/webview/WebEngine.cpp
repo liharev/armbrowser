@@ -95,7 +95,10 @@ WebEngine::WebEngine()
     webkit_settings_set_enable_webgl(m_settings.get(), TRUE);
     webkit_settings_set_enable_media(m_settings.get(), TRUE);
     webkit_settings_set_enable_mediasource(m_settings.get(), TRUE);
-    webkit_settings_set_enable_page_cache(m_settings.get(), TRUE);
+    // Кэш «назад/вперёд» держит в памяти целые страницы и при возврате
+    // показывал устаревшую отрисовку (старый масштаб, белые поля). На SSD
+    // страница быстро поднимается из дискового кэша.
+    webkit_settings_set_enable_page_cache(m_settings.get(), FALSE);
     webkit_settings_set_javascript_can_open_windows_automatically(m_settings.get(), FALSE);
     applyUserAgent();
 }

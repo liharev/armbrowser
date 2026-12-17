@@ -310,7 +310,7 @@ void ResourceManager::reclaimFrozen(Group& group)
     // Делаем это, только когда память действительно нужна.
     if (!m_cgroup.isActive() || group.memory < (32ull << 20))
         return;
-    const bool tight = m_level != Normal || m_memoryUsed > m_memoryBudget * 6 / 10;
+    const bool tight = m_level != Normal || m_systemMemoryLow || m_memoryUsed > memoryCapBytes() * 6 / 10;
     if (!tight)
         return;
     m_cgroup.reclaim(group.name, group.memory * 9 / 10);
@@ -597,13 +597,17 @@ void ResourceManager::computeLoad()
     m_load = qBound(0, int(std::max(memPct, cpuPct) + 0.5), 999);
 
     // Нехватка памяти в системе — отдельное состояние: браузер в ней может
-    // быть и не виноват, но уступать всё равно должен (фоновые вкладки).
+    // быть и не виноват. Цвет индикатора она не меняет (иначе жёлтый при
+    // 40 %), но фоновые вкладки при ней замораживаются и уходят в swap.
     m_systemMemoryLow = m_systemAvailable < m_systemReserve;
 
+    // Уровень — по расходу самого браузера и по реальному давлению памяти
+    // (PSI: процессы ждут память), а не по объёму свободной памяти: при
+    // swap на SSD и zram малый MemAvailable ещё не означает тормозов.
     Level level = Normal;
-    if (m_load >= kCriticalLoad || m_memoryPressure >= 20 || m_systemAvailable < m_systemReserve / 2)
+    if (m_load >= kCriticalLoad || m_memoryPressure >= 25)
         level = Critical;
-    else if (m_load >= kWarningLoad || m_memoryPressure >= 5 || m_cpuPressure >= 50 || m_systemMemoryLow)
+    else if (m_load >= kWarningLoad || m_memoryPressure >= 10 || m_cpuPressure >= 50)
         level = Warning;
     m_level = level;
 }
@@ -635,7 +639,9 @@ void ResourceManager::applyPolicy()
             continue;
         }
         const bool timeToFreeze = idleSec >= qint64(m_freezeAfterMinutes) * 60;
-        const bool pressured = (m_level == Warning && idleSec >= 30) || m_level == Critical;
+        // Уступаем память другим программам и активной вкладке: при нехватке
+        // памяти в системе или предупреждении — через 30 с простоя.
+        const bool pressured = ((m_level == Warning || m_systemMemoryLow) && idleSec >= 30) || m_level == Critical;
         if ((timeToFreeze || pressured) && !tab.loading)
             freezable.insert(tab.uid);
     }
@@ -654,7 +660,7 @@ void ResourceManager::applyPolicy()
 
     // При нехватке памяти — повторно вытесняем замороженные вкладки, которые
     // успели подкачаться (например, их обновили в фоне), не чаще раза в 20 с.
-    if (m_level != Normal) {
+    if (m_level != Normal || m_systemMemoryLow) {
         const QDateTime now2 = QDateTime::currentDateTimeUtc();
         for (Group& g : m_groups) {
             if (g.frozen && (!g.lastReclaim.isValid() || g.lastReclaim.secsTo(now2) >= 20))
@@ -742,18 +748,24 @@ void ResourceManager::unloadTab(int index)
 
 QVariantMap ResourceManager::checkNewTab(const QUrl& url) const
 {
+    // Новая вкладка допускается, если браузер останется в своём пределе и
+    // система не задыхается (PSI). Свободная память системы здесь не
+    // решает: при её нехватке фоновые вкладки уйдут в swap.
     const quint64 estimate = estimateFor(url);
-    const quint64 margin = m_memoryBudget / 20; // 5 % запаса, чтобы открытые сайты не начали тормозить
-    const quint64 free = m_memoryBudget > m_memoryUsed + margin ? m_memoryBudget - m_memoryUsed - margin : 0;
+    const quint64 cap = memoryCapBytes();
+    const quint64 margin = cap / 20; // 5 % запаса, чтобы открытые сайты не начали тормозить
+    const quint64 free = cap > m_memoryUsed + margin ? cap - m_memoryUsed - margin : 0;
 
     QVariantMap result;
     result.insert(QStringLiteral("estimate"), qreal(estimate));
     result.insert(QStringLiteral("available"), qreal(free));
     // CPU: если браузер уже упирается в квоту, новая вкладка замедлит открытые.
     const bool cpuSaturated = m_cpuCores && m_cpuCoresUsed / m_cpuCores >= 0.95;
+    const bool memoryPressure = m_memoryPressure >= 10;
     result.insert(QStringLiteral("cpuSaturated"), cpuSaturated);
+    result.insert(QStringLiteral("memoryPressure"), memoryPressure);
 
-    if (estimate <= free && !cpuSaturated) {
+    if (estimate <= free && !cpuSaturated && !memoryPressure) {
         result.insert(QStringLiteral("allowed"), true);
         return result;
     }
@@ -794,8 +806,9 @@ int ResourceManager::unloadToFit(qreal bytes)
 {
     if (!m_tabs)
         return 0;
-    const quint64 margin = m_memoryBudget / 20;
-    const quint64 free = m_memoryBudget > m_memoryUsed + margin ? m_memoryBudget - m_memoryUsed - margin : 0;
+    const quint64 cap = memoryCapBytes();
+    const quint64 margin = cap / 20;
+    const quint64 free = cap > m_memoryUsed + margin ? cap - m_memoryUsed - margin : 0;
     const quint64 needed = quint64(bytes) > free ? quint64(bytes) - free : 0;
 
     QList<int> order;

@@ -65,6 +65,10 @@ configure_and_build() {
     export CC=clang CXX=clang++
     export CCACHE_DIR="${CCACHE_DIR:-$WORK/ccache}"
     export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-5G}"
+    # Предкомпилированные заголовки WebKit делали больше половины файлов
+    # некэшируемыми: каждая правка движка стоила час сборки. Без них ccache
+    # кэширует всё, и повторная сборка с одним изменённым файлом идёт минуты.
+    export CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:-include_file_mtime,include_file_ctime,time_macros,pch_defines}"
     # Без отладочной информации: она в разы увеличивает объём и время сборки.
     cmake -S "wpewebkit-${WPE_VERSION}" -B build -G Ninja \
         -DPORT=WPE \
@@ -73,6 +77,7 @@ configure_and_build() {
         -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -g0" \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+        -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
         -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" \
         -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" \
         -DCMAKE_INSTALL_PREFIX="$PREFIX" \
@@ -96,7 +101,7 @@ configure_and_build() {
     log "Сборка (-j${JOBS})"
     ccache -z || true
     ninja -C build -j "$JOBS"
-    ccache -s || true
+    ccache -s -v || true
 }
 
 package() {
