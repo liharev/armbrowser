@@ -180,7 +180,7 @@ Version: ${PKG_VERSION}
 Architecture: arm64
 Maintainer: armbrowser
 Installed-Size: ${size}
-Depends: ${depends}, bubblewrap, xdg-dbus-proxy, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad
+Depends: ${depends}, bubblewrap, xdg-dbus-proxy, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-pipewire
 Recommends: gstreamer1.0-libav
 Section: web
 Priority: optional

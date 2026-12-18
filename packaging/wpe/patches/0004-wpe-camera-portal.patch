@@ -1,0 +1,16 @@
+diff -ruN a/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.cpp b/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.cpp
+--- a/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.cpp	2026-12-18 13:38:47.236502423 +0000
++++ b/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.cpp	2026-12-18 13:38:47.250401912 +0000
+@@ -54,10 +54,8 @@
+         return;
+     }
+ 
+-#if PLATFORM(WPE)
+-    callback();
+-    return;
+-#endif
++    // armbrowser: cameras on WPE too, through the xdg-desktop-portal Camera
++    // interface and PipeWire, as on GTK (WPE upstream disables this).
+     if (!m_pipewireDeviceProvider || !gstObjectHasProperty(GST_OBJECT_CAST(m_pipewireDeviceProvider.get()), "fd"_s)) {
+         GST_WARNING("PipeWire Device Provider is missing or too old. Please install PipeWire >= 0.3.64.");
+         callback();
