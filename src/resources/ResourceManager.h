@@ -4,6 +4,7 @@
 #include "CgroupScope.h"
 #include "browser/TabModel.h"
 
+#include <QAtomicInt>
 #include <QDateTime>
 #include <QHash>
 #include <QObject>
@@ -174,6 +175,8 @@ private:
     QHash<int, TabSession> m_sessions;
     QHash<QString, quint64> m_pageCost; // хост -> типичное потребление
     QDateTime m_lastForcedUnload;
+    // Идёт фоновое вытеснение памяти замороженной вкладки в swap.
+    QAtomicInt m_reclaimRunning { 0 };
 
     quint64 m_totalRam = 0;
     quint64 m_memoryUsed = 0;

@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QQmlEngine>
 #include <QThread>
+#include <QThreadPool>
 #include <QUrl>
 
 #include <algorithm>
@@ -104,6 +105,10 @@ ResourceManager::ResourceManager(QObject* parent)
     m_timer.setInterval(1000);
     m_timer.setTimerType(Qt::CoarseTimer);
     connect(&m_timer, &QTimer::timeout, this, &ResourceManager::tick);
+    // Фоновое вытеснение памяти обращается к m_cgroup: дождаться его до выхода.
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [] {
+        QThreadPool::globalInstance()->waitForDone(3000);
+    });
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
         // Замороженные процессы не смогут завершиться: размораживаем всё.
         for (Group& g : m_groups)
@@ -313,7 +318,25 @@ void ResourceManager::reclaimFrozen(Group& group)
     const bool tight = m_level != Normal || m_systemMemoryLow || m_memoryUsed > memoryCapBytes() * 6 / 10;
     if (!tight)
         return;
-    m_cgroup.reclaim(group.name, group.memory * 9 / 10);
+    // Запись в memory.reclaim блокирует, пока ядро сжимает страницы в zram
+    // (сотни МБ — до секунды и дольше). В главном потоке это останавливало
+    // подтверждение кадров страниц: видео на активной вкладке замирало.
+    // Поэтому — в фоновом потоке и порциями по 64 МБ с паузами, без
+    // всплесков нагрузки на процессор и память.
+    if (m_reclaimRunning.loadAcquire())
+        return;
+    m_reclaimRunning.storeRelease(1);
+    const QString name = group.name;
+    const quint64 total = group.memory * 9 / 10;
+    QThreadPool::globalInstance()->start([this, name, total] {
+        constexpr quint64 chunk = 64ull << 20;
+        for (quint64 done = 0; done < total; done += chunk) {
+            if (!m_cgroup.reclaim(name, std::min(chunk, total - done)))
+                break; // вытеснить больше нельзя (EAGAIN) или группа исчезла
+            QThread::msleep(100);
+        }
+        m_reclaimRunning.storeRelease(0);
+    });
     group.lastReclaim = QDateTime::currentDateTimeUtc();
 }
 
