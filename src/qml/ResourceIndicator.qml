@@ -33,6 +33,22 @@ QQC2.ToolButton {
         return Number(cores || 0).toLocaleString(Qt.locale(), "f", 1);
     }
 
+    // Строки панели подробностей: подпись справа, значение слева.
+    component InfoCaption: QQC2.Label {
+        property bool sub: false
+        Layout.alignment: Qt.AlignRight | Qt.AlignTop
+        Layout.leftMargin: sub ? Kirigami.Units.gridUnit : 0
+        horizontalAlignment: Text.AlignRight
+        opacity: sub ? 0.8 : 1
+    }
+    component InfoValue: QQC2.Label {
+        property bool sub: false
+        Layout.fillWidth: true
+        Layout.alignment: Qt.AlignTop
+        wrapMode: Text.Wrap
+        opacity: sub ? 0.8 : 1
+    }
+
     // Содержимое рисует contentItem; text пустой, иначе стиль Plasma
     // нарисует его поверх (как это было в первой версии).
     text: ""
@@ -130,46 +146,47 @@ QQC2.ToolButton {
                 text: i18nc("@info", "Ограничения системы недоступны (%1). Браузер всё равно следит за бюджетом и замораживает фоновые вкладки, но не может ограничить их процессор.", Resources.cgroupsError)
             }
 
-            Kirigami.FormLayout {
+            // Обычная сетка, а не Kirigami.FormLayout: тот при длинном
+            // значении сам переходит в «узкий» режим (подписи над
+            // значениями, со сдвигом), и панель периодически перекашивало.
+            GridLayout {
                 Layout.fillWidth: true
+                columns: 2
+                columnSpacing: Kirigami.Units.largeSpacing
+                rowSpacing: Kirigami.Units.smallSpacing
 
-                QQC2.Label {
-                    Kirigami.FormData.label: i18nc("@label", "Память:")
-                    text: i18nc("@info %1 used %2 cap", "%1 из %2", indicator.formatBytes(Resources.memoryUsed), indicator.formatBytes(Resources.memoryCap))
-                }
-                QQC2.Label {
-                    Kirigami.FormData.label: i18nc("@label", "   страницы:")
-                    text: indicator.formatBytes(Resources.pagesMemory)
-                    opacity: 0.8
-                }
-                QQC2.Label {
-                    Kirigami.FormData.label: i18nc("@label", "   интерфейс и сеть:")
-                    text: indicator.formatBytes(Resources.uiMemory)
-                    opacity: 0.8
-                }
-                QQC2.Label {
-                    Kirigami.FormData.label: i18nc("@label", "Свободно в системе:")
+                InfoCaption { text: i18nc("@label", "Память:") }
+                InfoValue { text: i18nc("@info %1 used %2 cap", "%1 из %2", indicator.formatBytes(Resources.memoryUsed), indicator.formatBytes(Resources.memoryCap)) }
+
+                InfoCaption { sub: true; text: i18nc("@label", "страницы:") }
+                InfoValue { sub: true; text: indicator.formatBytes(Resources.pagesMemory) }
+
+                InfoCaption { sub: true; text: i18nc("@label", "интерфейс и сеть:") }
+                InfoValue { sub: true; text: indicator.formatBytes(Resources.uiMemory) }
+
+                InfoCaption { sub: true; text: i18nc("@label", "из них видеопамять:") }
+                InfoValue { sub: true; text: indicator.formatBytes(Resources.gpuMemory) }
+
+                InfoCaption { text: i18nc("@label", "Свободно в системе:") }
+                InfoValue {
                     text: Resources.systemMemoryLow
                           ? i18nc("@info %1 size", "%1 — мало, фоновые вкладки заморожены", indicator.formatBytes(Resources.systemAvailable))
                           : indicator.formatBytes(Resources.systemAvailable)
                     color: Resources.systemMemoryLow ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.textColor
                 }
-                QQC2.Label {
-                    Kirigami.FormData.label: i18nc("@label", "Процессор:")
-                    text: i18nc("@info", "%1 из %2 ядер", indicator.formatCores(Resources.cpuCoresUsed), Resources.cpuCores)
-                }
-                QQC2.Label {
-                    Kirigami.FormData.label: i18nc("@label", "   из них видеопамять:")
-                    text: indicator.formatBytes(Resources.gpuMemory)
-                }
-                QQC2.Label {
-                    Kirigami.FormData.label: i18nc("@label", "Загрузка GPU:")
+
+                InfoCaption { text: i18nc("@label", "Процессор:") }
+                InfoValue { text: i18nc("@info", "%1 из %2 ядер", indicator.formatCores(Resources.cpuCoresUsed), Resources.cpuCores) }
+
+                InfoCaption { text: i18nc("@label", "Загрузка GPU:") }
+                InfoValue {
                     text: Resources.gpuLoad < 0 ? i18nc("@info", "н/д")
                         : Resources.gpuLoadIsBrowserOnly ? i18nc("@info", "%1 % (браузер)", Resources.gpuLoad)
                         : i18nc("@info", "%1 % (вся система)", Resources.gpuLoad)
                 }
-                QQC2.Label {
-                    Kirigami.FormData.label: i18nc("@label", "Ожидание ресурсов:")
+
+                InfoCaption { text: i18nc("@label", "Ожидание ресурсов:") }
+                InfoValue {
                     text: i18nc("@info %1 memory %2 cpu", "память %1 %, процессор %2 %",
                                 Math.round(Resources.memoryPressure), Math.round(Resources.cpuPressure))
                 }
@@ -265,11 +282,17 @@ QQC2.ToolButton {
                 Layout.fillWidth: true
             }
 
-            Kirigami.FormLayout {
+            GridLayout {
                 Layout.fillWidth: true
+                columns: 2
+                columnSpacing: Kirigami.Units.largeSpacing
 
+                QQC2.Label {
+                    Layout.alignment: Qt.AlignRight
+                    text: i18nc("@label:slider", "Предел памяти:")
+                }
                 RowLayout {
-                    Kirigami.FormData.label: i18nc("@label:slider", "Предел памяти:")
+                    Layout.fillWidth: true
                     QQC2.Slider {
                         id: memorySlider
                         Layout.fillWidth: true
@@ -283,8 +306,11 @@ QQC2.ToolButton {
                         text: i18nc("@info %1 percent of RAM", "%1 % ОЗУ", memorySlider.value)
                     }
                 }
+                QQC2.Label {
+                    Layout.alignment: Qt.AlignRight
+                    text: i18nc("@label:spinbox", "Ядер процессора:")
+                }
                 QQC2.SpinBox {
-                    Kirigami.FormData.label: i18nc("@label:spinbox", "Ядер процессора:")
                     from: 1
                     to: 8
                     value: Resources.cpuCores

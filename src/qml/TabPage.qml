@@ -20,6 +20,16 @@ Item {
     readonly property bool current: index === tabs.currentIndex
     visible: current
 
+    // Когда страницу последний раз перезапустили сами после сбоя её
+    // процесса: если процесс снова упал сразу, сообщаем пользователю,
+    // а не перезапускаем по кругу.
+    property double lastAutoRestart: 0
+
+    function unloadAfterCrash() {
+        if (!page.current && !page.unloaded)
+            page.tabs.setUnloaded(page.index, true);
+    }
+
     Loader {
         id: loader
         anchors.fill: parent
@@ -94,7 +104,23 @@ Item {
                 const dialog = fileDialogComponent.createObject(page, { request: request });
                 dialog.open();
             }
-            onWebProcessTerminated: reason => crashMessage.show(reason)
+            onWebProcessTerminated: reason => {
+                console.warn("Процесс страницы завершился:", reason, url);
+                if (!page.current) {
+                    // Фоновую вкладку выгружаем: при возврате на неё
+                    // страница загрузится заново сама (Max, Telegram).
+                    // Не из обработчика сигнала самого вида: выгрузка его удаляет.
+                    Qt.callLater(page.unloadAfterCrash);
+                    return;
+                }
+                if (Date.now() - page.lastAutoRestart > 60000) {
+                    page.lastAutoRestart = Date.now();
+                    reload();
+                    return;
+                }
+                crashMessage.show(reason);
+            }
+            onPermissionRequested: request => permissionMessage.ask(request)
             onContextMenuRequested: info => contextMenu.show(info)
 
             PageContextMenu {
@@ -104,6 +130,77 @@ Item {
                 tabIndex: page.index
             }
         }
+    }
+
+    // Запрос доступа к камере, микрофону или экрану — как в Firefox:
+    // разрешить или запретить, с возможностью запомнить решение для сайта.
+    Kirigami.InlineMessage {
+        id: permissionMessage
+        property PermissionRequest request: null
+        property bool remember: true
+
+        function ask(r) {
+            if (request)
+                request.deny(false); // новый запрос заменяет старый
+            request = r;
+            remember = true;
+            visible = true;
+        }
+        function answer(allow) {
+            if (!request)
+                return;
+            const r = request;
+            request = null;
+            visible = false;
+            allow ? r.allow(remember) : r.deny(remember);
+        }
+
+        Connections {
+            target: permissionMessage.request
+            function onFinished() {
+                permissionMessage.request = null;
+                permissionMessage.visible = false;
+            }
+        }
+
+        readonly property string what: {
+            if (!request)
+                return "";
+            if (request.display)
+                return request.microphone ? i18nc("@info", "к экрану и микрофону") : i18nc("@info", "к экрану");
+            if (request.camera && request.microphone)
+                return i18nc("@info", "к камере и микрофону");
+            return request.camera ? i18nc("@info", "к камере") : i18nc("@info", "к микрофону");
+        }
+
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: Kirigami.Units.largeSpacing
+        z: 2
+        type: Kirigami.MessageType.Information
+        icon.source: request && request.camera ? "camera-web" : request && request.display ? "video-display" : "audio-input-microphone"
+        showCloseButton: false
+        visible: false
+        text: request ? i18nc("@info %1 site %2 devices", "Сайт <b>%1</b> запрашивает доступ %2.", request.site.replace(/^https?:\/\//, ""), what) : ""
+        actions: [
+            Kirigami.Action {
+                text: i18nc("@option:check", "Запомнить для сайта")
+                checkable: true
+                checked: permissionMessage.remember
+                onToggled: permissionMessage.remember = checked
+            },
+            Kirigami.Action {
+                icon.name: "dialog-ok-apply"
+                text: i18nc("@action:button", "Разрешить")
+                onTriggered: permissionMessage.answer(true)
+            },
+            Kirigami.Action {
+                icon.name: "dialog-cancel"
+                text: i18nc("@action:button", "Запретить")
+                onTriggered: permissionMessage.answer(false)
+            }
+        ]
     }
 
     // Сообщение об аварийном завершении страницы — с действием, как требует HIG.

@@ -29,6 +29,7 @@
 
 #include "WebEngine.h"
 #include "adblock/AdBlocker.h"
+#include "browser/SitePermissions.h"
 
 #include <KConfigGroup>
 #include <KSharedConfig>
@@ -38,6 +39,7 @@
 #include <QQuickWindow>
 #include <QRunnable>
 #include <QSGSimpleTextureNode>
+#include <libsoup/soup.h>
 
 // --- ScriptDialogRequest ----------------------------------------------------
 
@@ -171,6 +173,56 @@ void FileChooserRequest::cancel()
         return;
     m_done = true;
     webkit_file_chooser_request_cancel(m_request.get());
+    deleteLater();
+}
+
+// --- PermissionRequest ------------------------------------------------------
+
+PermissionRequest::PermissionRequest(WebKitPermissionRequest* request, const QString& site, QObject* parent)
+    : QObject(parent)
+    , m_request(request)
+    , m_site(site)
+{
+    auto* media = WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request);
+    m_display = webkit_user_media_permission_is_for_display_device(media);
+    m_camera = !m_display && webkit_user_media_permission_is_for_video_device(media);
+    m_microphone = webkit_user_media_permission_is_for_audio_device(media);
+}
+
+PermissionRequest::~PermissionRequest()
+{
+    finish(false, false);
+}
+
+void PermissionRequest::allow(bool remember)
+{
+    finish(true, remember);
+}
+
+void PermissionRequest::deny(bool remember)
+{
+    finish(false, remember);
+}
+
+void PermissionRequest::finish(bool allow, bool remember)
+{
+    if (!m_request)
+        return;
+    if (remember) {
+        auto* permissions = SitePermissions::instance();
+        if (m_camera)
+            permissions->remember(m_site, QStringLiteral("camera"), allow);
+        if (m_microphone)
+            permissions->remember(m_site, QStringLiteral("microphone"), allow);
+        if (m_display)
+            permissions->remember(m_site, QStringLiteral("display"), allow);
+    }
+    if (allow)
+        webkit_permission_request_allow(m_request.get());
+    else
+        webkit_permission_request_deny(m_request.get());
+    m_request = nullptr;
+    Q_EMIT finished();
     deleteLater();
 }
 
@@ -340,6 +392,7 @@ void ArmWebView::connectSignals()
     g_signal_connect(wv, "user-message-received", G_CALLBACK(onUserMessage), this);
     g_signal_connect(wv, "decide-policy", G_CALLBACK(onDecidePolicy), this);
     g_signal_connect(wv, "context-menu", G_CALLBACK(onContextMenu), this);
+    g_signal_connect(wv, "permission-request", G_CALLBACK(onPermissionRequest), this);
     g_signal_connect_swapped(wv, "notify::camera-capture-state", G_CALLBACK(onNotifyCapture), this);
     g_signal_connect_swapped(wv, "notify::microphone-capture-state", G_CALLBACK(onNotifyCapture), this);
     g_signal_connect_swapped(wv, "notify::display-capture-state", G_CALLBACK(onNotifyCapture), this);
@@ -422,12 +475,26 @@ double ArmWebView::zoomFactor() const
 
 // Масштаб запоминается для сайта (как в Firefox): 110 % на одной странице
 // сайта действует и на остальных его страницах, и после перезапуска.
-static QString zoomSiteKey(const QUrl& url)
+// Сайт — регистрируемый домен (vk.ru для app.workspace.vk.ru и
+// biz.vk.ru): разделы одного сервиса часто живут на разных поддоменах, и
+// при переходе между ними масштаб не должен скакать.
+static QString zoomHostKey(const QUrl& url)
 {
     QString host = url.host().toLower();
     if (host.startsWith(QLatin1String("www.")))
         host.remove(0, 4);
     return host;
+}
+
+static QString zoomSiteKey(const QUrl& url)
+{
+    const QString host = url.host().toLower();
+    if (host.isEmpty())
+        return {};
+    const QByteArray utf8 = host.toUtf8();
+    if (const char* base = soup_tld_get_base_domain(utf8.constData(), nullptr))
+        return QString::fromUtf8(base);
+    return zoomHostKey(url); // IP-адрес, localhost
 }
 
 static double siteZoom(const QUrl& url)
@@ -436,7 +503,10 @@ static double siteZoom(const QUrl& url)
     if (key.isEmpty())
         return 1.0;
     const KConfigGroup group(KSharedConfig::openStateConfig(), QStringLiteral("SiteZoom"));
-    return group.readEntry(key, 1.0);
+    if (group.hasKey(key))
+        return group.readEntry(key, 1.0);
+    // Записи прошлых версий — по имени хоста.
+    return group.readEntry(zoomHostKey(url), 1.0);
 }
 
 static void storeSiteZoom(const QUrl& url, double zoom)
@@ -445,11 +515,22 @@ static void storeSiteZoom(const QUrl& url, double zoom)
     if (key.isEmpty())
         return;
     KConfigGroup group(KSharedConfig::openStateConfig(), QStringLiteral("SiteZoom"));
+    const QString legacy = zoomHostKey(url);
+    if (legacy != key)
+        group.deleteEntry(legacy);
     if (qFuzzyCompare(zoom, 1.0))
         group.deleteEntry(key);
     else
         group.writeEntry(key, zoom);
     group.sync();
+}
+
+static void applySiteZoom(WebKitWebView* webView)
+{
+    const char* uri = webkit_web_view_get_uri(webView);
+    const double zoom = siteZoom(QUrl(QString::fromUtf8(uri ? uri : "")));
+    if (!qFuzzyCompare(webkit_web_view_get_zoom_level(webView), zoom))
+        webkit_web_view_set_zoom_level(webView, zoom);
 }
 
 void ArmWebView::setZoomFactor(double factor)
@@ -825,14 +906,12 @@ void ArmWebView::onLoadChanged(WebKitWebView* webView, WebKitLoadEvent event, Ar
         AdBlocker::instance()->applyForUrl(webkit_web_view_get_user_content_manager(webView),
             QUrl(QString::fromUtf8(uri ? uri : "")));
     }
-    // Масштаб сайта — до первой отрисовки новой страницы: иначе она
-    // сначала показывается в старом масштабе и потом перерисовывается.
-    if (event == WEBKIT_LOAD_COMMITTED) {
-        const char* uri = webkit_web_view_get_uri(webView);
-        const double zoom = siteZoom(QUrl(QString::fromUtf8(uri ? uri : "")));
-        if (!qFuzzyCompare(webkit_web_view_get_zoom_level(webView), zoom))
-            webkit_web_view_set_zoom_level(webView, zoom);
-    }
+    // Масштаб сайта задаём, как только известен адрес, — до создания
+    // документа новой страницы: тогда он сразу раскладывается в нужном
+    // масштабе. Смена масштаба у уже созданного документа оставляла
+    // белые поля справа и снизу, пока страница сама не перерисуется.
+    if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED || event == WEBKIT_LOAD_COMMITTED)
+        applySiteZoom(webView);
     if (event == WEBKIT_LOAD_COMMITTED || event == WEBKIT_LOAD_FINISHED)
         Q_EMIT self->historyChanged();
 }
@@ -925,6 +1004,47 @@ gboolean ArmWebView::onUserMessage(WebKitWebView*, WebKitUserMessage* message, A
 void ArmWebView::onNotifyCapture(ArmWebView* self)
 {
     Q_EMIT self->capturingMediaChanged();
+}
+
+gboolean ArmWebView::onPermissionRequest(WebKitWebView* webView, WebKitPermissionRequest* request, ArmWebView* self)
+{
+    const char* uri = webkit_web_view_get_uri(webView);
+    const QString site = SitePermissions::siteFor(QUrl(QString::fromUtf8(uri ? uri : "")));
+    auto* permissions = SitePermissions::instance();
+
+    // Названия камер и микрофонов (enumerateDevices) — только сайтам,
+    // которым уже разрешён захват, как в Firefox.
+    if (WEBKIT_IS_DEVICE_INFO_PERMISSION_REQUEST(request)) {
+        if (permissions->anyAllowed(site))
+            webkit_permission_request_allow(request);
+        else
+            webkit_permission_request_deny(request);
+        return TRUE;
+    }
+
+    if (!WEBKIT_IS_USER_MEDIA_PERMISSION_REQUEST(request) || site.isEmpty())
+        return FALSE; // остальное (геолокация, уведомления...) WebKit отклоняет сам
+
+    auto* wrapper = new PermissionRequest(request, site, self);
+    // Решение уже запомнено: спрашивать не нужно.
+    QList<SitePermissions::Decision> decisions;
+    if (wrapper->camera())
+        decisions << permissions->decision(site, QStringLiteral("camera"));
+    if (wrapper->microphone())
+        decisions << permissions->decision(site, QStringLiteral("microphone"));
+    if (wrapper->display())
+        decisions << permissions->decision(site, QStringLiteral("display"));
+    if (decisions.contains(SitePermissions::Deny)) {
+        wrapper->deny(false);
+        return TRUE;
+    }
+    if (!decisions.isEmpty() && !decisions.contains(SitePermissions::Ask)) {
+        wrapper->allow(false);
+        return TRUE;
+    }
+    QQmlEngine::setObjectOwnership(wrapper, QQmlEngine::CppOwnership);
+    Q_EMIT self->permissionRequested(wrapper);
+    return TRUE;
 }
 
 gboolean ArmWebView::onDecidePolicy(WebKitWebView*, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, ArmWebView* self)

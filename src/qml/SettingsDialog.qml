@@ -278,5 +278,63 @@ Kirigami.Dialog {
                 }
             }
         }
+
+        // Запомненные решения о камере, микрофоне и экране.
+        Kirigami.Heading {
+            level: 5
+            visible: SitePermissions.entries.length > 0
+            text: i18nc("@title", "Доступ сайтов к камере и микрофону")
+        }
+        Repeater {
+            model: SitePermissions.entries
+            delegate: RowLayout {
+                id: permissionRow
+                required property var modelData
+                Layout.fillWidth: true
+
+                function describe(value) {
+                    return value === 1 ? i18nc("@info permission", "разрешено")
+                         : value === 0 ? i18nc("@info permission", "запрещено")
+                         : "";
+                }
+                function summary() {
+                    const parts = [];
+                    const d = permissionRow.modelData;
+                    if (d.camera >= 0)
+                        parts.push(i18nc("@info %1 state", "камера: %1", describe(d.camera)));
+                    if (d.microphone >= 0)
+                        parts.push(i18nc("@info %1 state", "микрофон: %1", describe(d.microphone)));
+                    if (d.display >= 0)
+                        parts.push(i18nc("@info %1 state", "экран: %1", describe(d.display)));
+                    return parts.join(", ");
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        text: permissionRow.modelData.site.replace(/^https?:\/\//, "")
+                        elide: Text.ElideRight
+                    }
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        text: permissionRow.summary()
+                        font: Kirigami.Theme.smallFont
+                        opacity: 0.7
+                        elide: Text.ElideRight
+                    }
+                }
+                QQC2.ToolButton {
+                    icon.name: "edit-delete-remove"
+                    text: i18nc("@action:button", "Забыть решение")
+                    display: QQC2.AbstractButton.IconOnly
+                    onClicked: SitePermissions.forget(permissionRow.modelData.site)
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                }
+            }
+        }
     }
 }

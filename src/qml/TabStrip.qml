@@ -148,18 +148,39 @@ Rectangle {
                             Layout.preferredWidth: Kirigami.Units.iconSizes.small
                             Layout.preferredHeight: Kirigami.Units.iconSizes.small
                         }
-                        QQC2.ToolButton {
-                            icon.name: "tab-close"
-                            icon.width: Kirigami.Units.iconSizes.small
-                            icon.height: Kirigami.Units.iconSizes.small
+                        // Крестик закрытия: блёклый, яркий под курсором.
+                        // Значок и фон рисуем сами (стиль Plasma рисует
+                        // значок в фоне кнопки и не даёт менять яркость).
+                        QQC2.AbstractButton {
+                            id: closeTab
                             text: i18nc("@action:button", "Закрыть вкладку")
-                            display: QQC2.AbstractButton.IconOnly
-                            flat: true
+                            Accessible.name: text
                             padding: 0
+                            hoverEnabled: true
                             visible: slot.current || hover.hovered || slot.width > Kirigami.Units.gridUnit * 7
                             Layout.preferredWidth: Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing * 2
                             Layout.preferredHeight: Layout.preferredWidth
                             onClicked: strip.tabs.closeTab(slot.index)
+                            background: Rectangle {
+                                radius: Kirigami.Units.cornerRadius
+                                color: Kirigami.Theme.textColor
+                                opacity: closeTab.down ? 0.25 : closeTab.hovered ? 0.15 : 0
+                            }
+                            contentItem: Item {
+                                Kirigami.Icon {
+                                    anchors.centerIn: parent
+                                    width: Kirigami.Units.iconSizes.small
+                                    height: width
+                                    source: "tab-close"
+                                    fallback: "window-close"
+                                    isMask: true
+                                    color: Kirigami.Theme.textColor
+                                    opacity: closeTab.hovered ? 1 : 0.4
+                                    Behavior on opacity {
+                                        NumberAnimation { duration: Kirigami.Units.shortDuration }
+                                    }
+                                }
+                            }
                             QQC2.ToolTip.text: text + " (Ctrl+W)"
                             QQC2.ToolTip.visible: hovered
                             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -208,7 +229,7 @@ Rectangle {
 
         QQC2.ToolButton {
             id: newTabButton
-            icon.name: "tab-new"
+            icon.name: "list-add"
             text: i18nc("@action:button", "Новая вкладка")
             display: QQC2.AbstractButton.IconOnly
             onClicked: strip.appWindow.newTab()

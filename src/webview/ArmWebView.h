@@ -81,6 +81,42 @@ private:
     bool m_done = false;
 };
 
+// Сайт просит доступ к камере, микрофону или экрану. Решение принимает
+// пользователь в QML; без решения запрос отклоняется.
+class PermissionRequest : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Created by ArmWebView")
+    Q_PROPERTY(QString site READ site CONSTANT)
+    Q_PROPERTY(bool camera READ camera CONSTANT)
+    Q_PROPERTY(bool microphone READ microphone CONSTANT)
+    Q_PROPERTY(bool display READ display CONSTANT)
+public:
+    PermissionRequest(WebKitPermissionRequest*, const QString& site, QObject* parent);
+    ~PermissionRequest() override;
+
+    QString site() const { return m_site; }
+    bool camera() const { return m_camera; }
+    bool microphone() const { return m_microphone; }
+    bool display() const { return m_display; }
+
+    // remember — запомнить решение для сайта.
+    Q_INVOKABLE void allow(bool remember);
+    Q_INVOKABLE void deny(bool remember);
+
+Q_SIGNALS:
+    // Запрос снят: решён, страница ушла или вкладку закрыли.
+    void finished();
+
+private:
+    void finish(bool allow, bool remember);
+    GRef<WebKitPermissionRequest> m_request;
+    QString m_site;
+    bool m_camera = false;
+    bool m_microphone = false;
+    bool m_display = false;
+};
+
 class ArmWebView : public QQuickItem, public ArmViewHost, public ArmToplevelClient {
     Q_OBJECT
     QML_ELEMENT
@@ -175,6 +211,9 @@ Q_SIGNALS:
     // Правый щелчок или клавиша меню. info: x, y, link, linkText, image,
     // media, editable, selection.
     void contextMenuRequested(const QVariantMap& info);
+    // Сайт просит доступ к камере, микрофону или экрану (решение ещё не
+    // запомнено).
+    void permissionRequested(PermissionRequest* request);
 
 protected:
     void componentComplete() override;
@@ -237,6 +276,7 @@ private:
     static gboolean onContextMenu(WebKitWebView*, WebKitContextMenu*, WebKitHitTestResult*, ArmWebView*);
     static gboolean onUserMessage(WebKitWebView*, WebKitUserMessage*, ArmWebView*);
     static void onNotifyCapture(ArmWebView*);
+    static gboolean onPermissionRequest(WebKitWebView*, WebKitPermissionRequest*, ArmWebView*);
 
     GRef<WebKitWebView> m_webView;
     QPointer<WebViewHandle> m_adopt;

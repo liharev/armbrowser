@@ -42,11 +42,25 @@ RowLayout {
         text: i18nc("@action:button", "Закрыть")
         onClicked: controls.appWindow.close()
         // Как в Breeze: при наведении кнопка закрытия красная (и значок
-        // белый), а не только меняет цвет.
+        // белый), а не только меняет цвет. Стиль Plasma рисует значок
+        // кнопки в её фоне, поэтому со своим фоном значок рисуем сами.
         background: Rectangle {
-            color: closeButton.hovered ? Kirigami.Theme.negativeTextColor : "transparent"
+            color: closeButton.down ? Qt.darker(Kirigami.Theme.negativeTextColor, 1.2)
+                 : closeButton.hovered ? Kirigami.Theme.negativeTextColor : "transparent"
             radius: Kirigami.Units.cornerRadius
         }
-        icon.color: hovered ? "white" : Kirigami.Theme.textColor
+        contentItem: Item {
+            implicitWidth: Kirigami.Units.iconSizes.small
+            implicitHeight: Kirigami.Units.iconSizes.small
+            Kirigami.Icon {
+                anchors.centerIn: parent
+                width: Kirigami.Units.iconSizes.small
+                height: width
+                source: "window-close-symbolic"
+                fallback: "window-close"
+                isMask: true
+                color: closeButton.hovered ? "white" : Kirigami.Theme.textColor
+            }
+        }
     }
 }

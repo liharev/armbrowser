@@ -45,7 +45,9 @@ WebEngine::WebEngine()
     // Сетевой процесс: кэши держит в памяти умеренно, остальное — на SSD.
     {
         WebKitMemoryPressureSettings* network = webkit_memory_pressure_settings_new();
-        webkit_memory_pressure_settings_set_memory_limit(network, 384);
+        // Через сетевой процесс идёт и потоковое видео: при низком пределе
+        // он постоянно чистил кэши посреди воспроизведения.
+        webkit_memory_pressure_settings_set_memory_limit(network, 768);
         webkit_network_session_set_memory_pressure_settings(network);
         webkit_memory_pressure_settings_free(network);
     }
@@ -68,11 +70,16 @@ WebEngine::WebEngine()
 
     // Процессы страниц: при приближении к пределу WebKit сам чистит кэши
     // (изображения, шрифты, JIT-код). Предел не убивает страницу.
+    // Раньше предел был 1 ГБ с очисткой уже с 512 МБ: вкладка YouTube
+    // постоянно его превышала, WebKit выбрасывал из памяти буфер видео
+    // (MSE), и воспроизведение останавливалось на несколько секунд, пока
+    // видео загружалось снова. Общий расход всё равно держит бюджет
+    // браузера (cgroup), а фоновые вкладки уходят в swap.
     WebKitMemoryPressureSettings* pressure = webkit_memory_pressure_settings_new();
-    webkit_memory_pressure_settings_set_memory_limit(pressure, 1024);
+    webkit_memory_pressure_settings_set_memory_limit(pressure, 2048);
     // Порядок важен: порог conservative должен быть ниже strict.
-    webkit_memory_pressure_settings_set_strict_threshold(pressure, 0.75);
-    webkit_memory_pressure_settings_set_conservative_threshold(pressure, 0.5);
+    webkit_memory_pressure_settings_set_strict_threshold(pressure, 0.85);
+    webkit_memory_pressure_settings_set_conservative_threshold(pressure, 0.7);
     webkit_memory_pressure_settings_set_kill_threshold(pressure, 0);
     webkit_memory_pressure_settings_set_poll_interval(pressure, 5);
     m_context = GRef<WebKitWebContext>::adopt(WEBKIT_WEB_CONTEXT(g_object_new(WEBKIT_TYPE_WEB_CONTEXT,
@@ -95,6 +102,13 @@ WebEngine::WebEngine()
     webkit_settings_set_enable_webgl(m_settings.get(), TRUE);
     webkit_settings_set_enable_media(m_settings.get(), TRUE);
     webkit_settings_set_enable_mediasource(m_settings.get(), TRUE);
+    // Камера и микрофон (getUserMedia) и звонки (WebRTC): доступ сайту —
+    // только после разрешения пользователя (ArmWebView::onPermissionRequest).
+    webkit_settings_set_enable_media_stream(m_settings.get(), TRUE);
+    webkit_settings_set_enable_webrtc(m_settings.get(), TRUE);
+    // Отладка сайтов: сообщения консоли страниц — в журнал (journalctl).
+    if (qEnvironmentVariableIntValue("ARMBROWSER_DEBUG_CONSOLE") == 1)
+        webkit_settings_set_enable_write_console_messages_to_stdout(m_settings.get(), TRUE);
     // Кэш «назад/вперёд» держит в памяти целые страницы и при возврате
     // показывал устаревшую отрисовку (старый масштаб, белые поля). На SSD
     // страница быстро поднимается из дискового кэша.
