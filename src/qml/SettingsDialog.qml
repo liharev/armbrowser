@@ -283,7 +283,7 @@ Kirigami.Dialog {
         Kirigami.Heading {
             level: 5
             visible: SitePermissions.entries.length > 0
-            text: i18nc("@title", "Доступ сайтов к камере и микрофону")
+            text: i18nc("@title", "Разрешения сайтов")
         }
         Repeater {
             model: SitePermissions.entries
@@ -306,6 +306,10 @@ Kirigami.Dialog {
                         parts.push(i18nc("@info %1 state", "микрофон: %1", describe(d.microphone)));
                     if (d.display >= 0)
                         parts.push(i18nc("@info %1 state", "экран: %1", describe(d.display)));
+                    if (d.autoplay === SitePermissions.AutoplayAllow)
+                        parts.push(i18nc("@info", "автовоспроизведение: со звуком"));
+                    else if (d.autoplay === SitePermissions.AutoplayDeny)
+                        parts.push(i18nc("@info", "автовоспроизведение: запрещено"));
                     return parts.join(", ");
                 }
 

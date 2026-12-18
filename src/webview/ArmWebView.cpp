@@ -1057,15 +1057,33 @@ gboolean ArmWebView::onDecidePolicy(WebKitWebView*, WebKitPolicyDecision* decisi
         return FALSE;
     auto* navigation = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
     WebKitNavigationAction* action = webkit_navigation_policy_decision_get_navigation_action(navigation);
-    if (webkit_navigation_action_get_navigation_type(action) != WEBKIT_NAVIGATION_TYPE_LINK_CLICKED)
-        return FALSE;
+    WebKitURIRequest* request = webkit_navigation_action_get_request(action);
+    const QUrl url(QString::fromUtf8(webkit_uri_request_get_uri(request)));
     const guint button = webkit_navigation_action_get_mouse_button(action);
     const guint modifiers = webkit_navigation_action_get_modifiers(action);
     const bool ctrl = modifiers & WPE_MODIFIER_KEYBOARD_CONTROL;
-    if (button != 2 && !(button == 1 && ctrl))
-        return FALSE;
-    WebKitURIRequest* request = webkit_navigation_action_get_request(action);
-    const QUrl url(QString::fromUtf8(webkit_uri_request_get_uri(request)));
+    const bool newTab = webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
+        && (button == 2 || (button == 1 && ctrl));
+    if (!newTab) {
+        // Автовоспроизведение — по настройке сайта, на который идёт переход.
+        // Действует правило главного документа; переходы во фреймах его не
+        // меняют.
+        WebKitAutoplayPolicy autoplay = WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND;
+        switch (SitePermissions::instance()->autoplay(url)) {
+        case SitePermissions::AutoplayAllow:
+            autoplay = WEBKIT_AUTOPLAY_ALLOW;
+            break;
+        case SitePermissions::AutoplayDeny:
+            autoplay = WEBKIT_AUTOPLAY_DENY;
+            break;
+        default:
+            break;
+        }
+        WebKitWebsitePolicies* policies = webkit_website_policies_new_with_policies("autoplay", autoplay, nullptr);
+        webkit_policy_decision_use_with_policies(decision, policies);
+        g_object_unref(policies);
+        return TRUE;
+    }
     webkit_policy_decision_ignore(decision);
     // Как в других браузерах: в фоне, а с Shift — сразу на переднем плане.
     Q_EMIT self->openInNewTabRequested(url, !(modifiers & WPE_MODIFIER_KEYBOARD_SHIFT));

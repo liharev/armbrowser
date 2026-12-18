@@ -36,7 +36,10 @@ install_deps() {
         libgstreamer-plugins-bad1.0-dev libhyphen-dev libenchant-2-dev \
         libatk1.0-dev libatk-bridge2.0-dev libsysprof-capture-4-dev \
         libseccomp-dev bubblewrap xdg-dbus-proxy libexpat1-dev zlib1g-dev \
-        libbrotli-dev libzstd-dev patch
+        libbrotli-dev libzstd-dev patch \
+        libssl-dev rustc cargo
+    # cargo-c из репозитория, если есть; иначе build_rice соберёт его сам.
+    apt-get install -y --no-install-recommends cargo-c || true
 }
 
 fetch_source() {
@@ -59,9 +62,43 @@ fetch_source() {
     done
 }
 
+# librice (rice-proto, rice-io): ICE для WebRTC выполняется в сетевом
+# процессе, у процесса страницы в песочнице сети нет (без librice звонки
+# не могли бы соединиться). Ставится в $PREFIX и входит в пакет движка.
+build_rice() {
+    log "librice ${RICE_VERSION}"
+    mkdir -p "$WORK/rice"
+    cd "$WORK/rice"
+    local crate sum
+    for crate in rice-proto rice-io; do
+        case "$crate" in
+            rice-proto) sum="$RICE_PROTO_SHA256" ;;
+            rice-io) sum="$RICE_IO_SHA256" ;;
+        esac
+        if [ ! -f "$crate-${RICE_VERSION}.crate" ]; then
+            curl -fsSL -o "$crate-${RICE_VERSION}.crate" "https://static.crates.io/crates/$crate/$crate-${RICE_VERSION}.crate"
+        fi
+        echo "${sum}  $crate-${RICE_VERSION}.crate" | sha256sum -c -
+        rm -rf "$crate-${RICE_VERSION}"
+        tar xzf "$crate-${RICE_VERSION}.crate"
+    done
+    if ! cargo cinstall --version >/dev/null 2>&1; then
+        cargo install cargo-c --locked
+        export PATH="$HOME/.cargo/bin:$PATH"
+    fi
+    # TLS для TURN — через системный OpenSSL (без rustls и его зависимостей).
+    (cd "rice-proto-${RICE_VERSION}" && cargo cinstall --release --locked \
+        --no-default-features --features capi,openssl \
+        --prefix="$PREFIX" --libdir="$PREFIX/lib")
+    (cd "rice-io-${RICE_VERSION}" && cargo cinstall --release --locked \
+        --features capi --prefix="$PREFIX" --libdir="$PREFIX/lib")
+}
+
 configure_and_build() {
+    build_rice
     log "Конфигурация"
     cd "$WORK"
+    export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
     export CC=clang CXX=clang++
     export CCACHE_DIR="${CCACHE_DIR:-$WORK/ccache}"
     export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-5G}"
@@ -90,6 +127,9 @@ configure_and_build() {
         -DENABLE_WPE_PLATFORM_WAYLAND=OFF \
         -DENABLE_WPE_PLATFORM_HEADLESS=OFF \
         -DENABLE_BUBBLEWRAP_SANDBOX=ON \
+        -DENABLE_WEB_RTC=ON \
+        -DUSE_GSTREAMER_WEBRTC=ON \
+        -DUSE_LIBRICE=ON \
         -DENABLE_DOCUMENTATION=OFF \
         -DENABLE_INTROSPECTION=OFF \
         -DENABLE_WEBDRIVER=OFF \
@@ -110,6 +150,9 @@ package() {
     local root="$WORK/pkgroot"
     rm -rf "$root"
     DESTDIR="$root" ninja -C build install
+    # librice — в пакет движка (только библиотеки).
+    mkdir -p "$root$PREFIX/lib"
+    cp -a "$PREFIX"/lib/librice-proto.so* "$PREFIX"/lib/librice-io.so* "$root$PREFIX/lib/"
 
     # Убираем то, что приложению не нужно в рантайме.
     find "$root" -name '*.la' -delete
@@ -137,8 +180,8 @@ Version: ${PKG_VERSION}
 Architecture: arm64
 Maintainer: armbrowser
 Installed-Size: ${size}
-Depends: ${depends}, bubblewrap, xdg-dbus-proxy, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
-Recommends: gstreamer1.0-plugins-bad, gstreamer1.0-libav
+Depends: ${depends}, bubblewrap, xdg-dbus-proxy, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad
+Recommends: gstreamer1.0-libav
 Section: web
 Priority: optional
 Description: WPE WebKit ${WPE_VERSION} for armbrowser

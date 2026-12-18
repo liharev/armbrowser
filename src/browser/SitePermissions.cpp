@@ -92,8 +92,12 @@ QVariantList SitePermissions::entries() const
             entry.insert(QStringLiteral("camera"), int(Ask));
             entry.insert(QStringLiteral("microphone"), int(Ask));
             entry.insert(QStringLiteral("display"), int(Ask));
+            entry.insert(QStringLiteral("autoplay"), -1);
         }
-        entry.insert(kind, group.readEntry(key, false) ? int(Allow) : int(Deny));
+        if (kind == QLatin1String("autoplay"))
+            entry.insert(kind, group.readEntry(key, int(AutoplayWithoutSound)));
+        else
+            entry.insert(kind, group.readEntry(key, false) ? int(Allow) : int(Deny));
     }
     QVariantList result;
     for (const QVariantMap& entry : std::as_const(sites))
@@ -110,6 +114,31 @@ void SitePermissions::forget(const QString& site)
         if (key.startsWith(prefix))
             group.deleteEntry(key);
     }
+    group.sync();
+    Q_EMIT changed();
+}
+
+int SitePermissions::autoplay(const QUrl& url) const
+{
+    const QString site = siteFor(url);
+    if (site.isEmpty())
+        return AutoplayWithoutSound;
+    const int value = permissionsGroup().readEntry(site + kSeparator + QLatin1String("autoplay"), int(AutoplayWithoutSound));
+    return qBound(int(AutoplayAllow), value, int(AutoplayDeny));
+}
+
+void SitePermissions::setAutoplay(const QUrl& url, int policy)
+{
+    const QString site = siteFor(url);
+    if (site.isEmpty())
+        return;
+    KConfigGroup group = permissionsGroup();
+    const QString key = site + kSeparator + QLatin1String("autoplay");
+    // Значение по умолчанию не храним: сайт не загромождает список.
+    if (policy == AutoplayWithoutSound)
+        group.deleteEntry(key);
+    else
+        group.writeEntry(key, qBound(int(AutoplayAllow), policy, int(AutoplayDeny)));
     group.sync();
     Q_EMIT changed();
 }

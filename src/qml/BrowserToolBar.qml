@@ -262,6 +262,40 @@ QQC2.ToolBar {
                         bar.view.reload();
                     }
                 }
+                // Автовоспроизведение видео и звука — отдельно для каждого сайта.
+                QQC2.Menu {
+                    id: autoplayMenu
+                    title: i18nc("@title:menu", "Автовоспроизведение на этом сайте")
+                    icon.name: "media-playback-start"
+                    enabled: adblockItem.webPage
+                    // Меняется при выборе — пересчитываем отметки.
+                    readonly property int policy: {
+                        SitePermissions.entries;
+                        return bar.view ? SitePermissions.autoplay(bar.view.url) : SitePermissions.AutoplayWithoutSound;
+                    }
+                    function choose(value) {
+                        SitePermissions.setAutoplay(bar.view.url, value);
+                        bar.view.reload(); // правило применяется при загрузке страницы
+                    }
+                    QQC2.MenuItem {
+                        text: i18nc("@action:inmenu autoplay", "Разрешить со звуком")
+                        checkable: true
+                        checked: autoplayMenu.policy === SitePermissions.AutoplayAllow
+                        onTriggered: autoplayMenu.choose(SitePermissions.AutoplayAllow)
+                    }
+                    QQC2.MenuItem {
+                        text: i18nc("@action:inmenu autoplay", "Только без звука (по умолчанию)")
+                        checkable: true
+                        checked: autoplayMenu.policy === SitePermissions.AutoplayWithoutSound
+                        onTriggered: autoplayMenu.choose(SitePermissions.AutoplayWithoutSound)
+                    }
+                    QQC2.MenuItem {
+                        text: i18nc("@action:inmenu autoplay", "Запретить")
+                        checkable: true
+                        checked: autoplayMenu.policy === SitePermissions.AutoplayDeny
+                        onTriggered: autoplayMenu.choose(SitePermissions.AutoplayDeny)
+                    }
+                }
                 QQC2.MenuItem {
                     icon.name: "folder-download"
                     text: i18nc("@action:inmenu", "Загрузки")

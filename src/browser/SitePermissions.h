@@ -17,8 +17,9 @@ class SitePermissions : public QObject {
     QML_ELEMENT
     QML_SINGLETON
 
-    // [{ site, camera, microphone, display }], где значение вида:
-    // 1 — разрешено, 0 — запрещено, -1 — спрашивать.
+    // [{ site, camera, microphone, display, autoplay }], где значение вида:
+    // 1 — разрешено, 0 — запрещено, -1 — спрашивать; autoplay — значение
+    // Autoplay или -1 (по умолчанию: без звука).
     Q_PROPERTY(QVariantList entries READ entries NOTIFY changed)
 
 public:
@@ -38,6 +39,12 @@ public:
 
     QVariantList entries() const;
     Q_INVOKABLE void forget(const QString& site);
+
+    // Автовоспроизведение видео и звука на сайте (как в Firefox).
+    enum Autoplay { AutoplayAllow = 0, AutoplayWithoutSound = 1, AutoplayDeny = 2 };
+    Q_ENUM(Autoplay)
+    Q_INVOKABLE int autoplay(const QUrl& url) const;
+    Q_INVOKABLE void setAutoplay(const QUrl& url, int policy);
 
 Q_SIGNALS:
     void changed();
