@@ -355,6 +355,10 @@ void ArmWebView::tryCreateWebView()
     connectSignals();
     updateMapping();
     updateToplevelState();
+    // Фокус мог прийти раньше, чем создан веб-вид (вкладка при запуске):
+    // передаём его странице, иначе document.hasFocus() остаётся false.
+    if (hasActiveFocus())
+        wpe_view_focus_in(WPE_VIEW(view));
 
     if (!adopted) {
         if (!m_pendingUrl.isEmpty())

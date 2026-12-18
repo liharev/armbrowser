@@ -65,6 +65,27 @@ Kirigami.AbstractApplicationWindow {
         return tabModel.currentView;
     }
 
+    // Как в Firefox: фокус клавиатуры — на странице активной вкладки (при
+    // запуске, переключении вкладок, открытии ссылки). Без фокуса страница
+    // считает себя фоновой (document.hasFocus() === false), и некоторые
+    // сайты откладывают работу до щелчка по ним: eXpress не показывал QR-код.
+    // Пустая новая вкладка оставляет фокус в адресной строке.
+    function focusCurrentPage() {
+        const view = tabModel.currentView;
+        if (!view)
+            return;
+        const u = view.url.toString();
+        if (u === "" || u === "about:blank")
+            return;
+        view.forceActiveFocus(Qt.OtherFocusReason);
+    }
+    Connections {
+        target: tabModel
+        function onCurrentViewChanged() {
+            Qt.callLater(root.focusCurrentPage);
+        }
+    }
+
     function showDownloads() {
         toolBar.showDownloads();
     }
