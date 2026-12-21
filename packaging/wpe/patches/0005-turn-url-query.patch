@@ -1,0 +1,28 @@
+diff -ruN a/Source/WebCore/Modules/mediastream/RTCPeerConnection.cpp b/Source/WebCore/Modules/mediastream/RTCPeerConnection.cpp
+--- a/Source/WebCore/Modules/mediastream/RTCPeerConnection.cpp	2026-12-21 09:48:56.584522323 +0000
++++ b/Source/WebCore/Modules/mediastream/RTCPeerConnection.cpp	2026-12-21 09:48:56.610234545 +0000
+@@ -75,6 +75,7 @@
+ #include <wtf/MainThread.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/UUID.h>
++#include <wtf/URLParser.h>
+ #include <wtf/text/Base64.h>
+ 
+ #if USE(LIBWEBRTC)
+@@ -555,8 +556,14 @@
+             if (!serverURL.hasOpaquePath())
+                 return Exception { ExceptionCode::SyntaxError, "STUN/TURN URL should be opaque-path"_s };
+             if (serverURL.protocolIs("turn"_s) || serverURL.protocolIs("turns"_s)) {
+-                if (serverURL.hasQuery() && !!serverURL.query().findIgnoringASCIICase("?transport="_s))
+-                    return Exception { ExceptionCode::SyntaxError, "Invalid TURN URL query string"_s };
++                // Backport from WebKit main: the 2.54 check rejected every TURN URL
++                // with a query (e.g. "turn:host:443?transport=tcp"), breaking calls
++                // on services such as Yandex Telemost.
++                if (serverURL.hasQuery()) {
++                    auto parameters = WTF::URLParser::parseURLEncodedForm(serverURL.query());
++                    if (parameters.size() != 1 || !equalIgnoringASCIICase(parameters[0].key, "transport"_s))
++                        return Exception { ExceptionCode::SyntaxError, "Invalid TURN URL query string"_s };
++                }
+                 if (server.credential.isNull() || server.username.isNull())
+                     return Exception { ExceptionCode::InvalidAccessError, "TURN/TURNS server requires both username and credential"_s };
+                 // https://tools.ietf.org/html/rfc8489#section-14.3
