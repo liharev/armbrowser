@@ -1,0 +1,17 @@
+diff -ruN a/Source/WebCore/Modules/mediastream/gstreamer/GStreamerWebRTCUtils.h b/Source/WebCore/Modules/mediastream/gstreamer/GStreamerWebRTCUtils.h
+--- a/Source/WebCore/Modules/mediastream/gstreamer/GStreamerWebRTCUtils.h	2026-12-21 10:25:16.141291947 +0000
++++ b/Source/WebCore/Modules/mediastream/gstreamer/GStreamerWebRTCUtils.h	2026-12-21 10:25:16.161702683 +0000
+@@ -261,7 +261,12 @@
+ {
+     switch (configuration.bundlePolicy) {
+     case RTCBundlePolicy::Balanced:
+-        return GST_WEBRTC_BUNDLE_POLICY_BALANCED;
++        // webrtcbin does not implement "balanced": it ignores the property and
++        // keeps "none", so no BUNDLE group is ever offered or accepted. SFUs
++        // (e.g. Yandex Telemost, ICE-lite) then never complete ICE.
++        // "max-compat" offers BUNDLE and uses it when the peer agrees, which is
++        // what browsers do for the default "balanced" policy in practice.
++        return GST_WEBRTC_BUNDLE_POLICY_MAX_COMPAT;
+     case RTCBundlePolicy::MaxCompat:
+         return GST_WEBRTC_BUNDLE_POLICY_MAX_COMPAT;
+     case RTCBundlePolicy::MaxBundle:
