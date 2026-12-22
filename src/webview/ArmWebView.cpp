@@ -926,11 +926,13 @@ void ArmWebView::onLoadChanged(WebKitWebView* webView, WebKitLoadEvent event, Ar
         AdBlocker::instance()->applyForUrl(webkit_web_view_get_user_content_manager(webView),
             QUrl(QString::fromUtf8(uri ? uri : "")));
     }
-    // Масштаб сайта задаём, как только известен адрес, — до создания
-    // документа новой страницы: тогда он сразу раскладывается в нужном
-    // масштабе. Смена масштаба у уже созданного документа оставляла
-    // белые поля справа и снизу, пока страница сама не перерисуется.
-    if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED || event == WEBKIT_LOAD_COMMITTED)
+    // Масштаб нового сайта задаётся при решении о переходе (onDecidePolicy),
+    // в том числе для перенаправлений. Здесь — только проверка после
+    // показа страницы. В начале загрузки (LOAD_STARTED) адрес вида ещё
+    // старый: применение масштаба там возвращало масштаб прошлого сайта,
+    // новая страница раскладывалась в нём и потом перестраивалась, а VK
+    // WorkSpace оставался с белыми полями справа и снизу.
+    if (event == WEBKIT_LOAD_COMMITTED)
         applySiteZoom(webView);
     if (event == WEBKIT_LOAD_COMMITTED || event == WEBKIT_LOAD_FINISHED)
         Q_EMIT self->historyChanged();
