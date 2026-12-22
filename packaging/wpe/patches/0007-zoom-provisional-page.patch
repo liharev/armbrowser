@@ -1,0 +1,31 @@
+diff -ruN a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp	2026-12-22 08:55:02.021829479 +0000
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp	2026-12-22 08:55:02.049589521 +0000
+@@ -6744,6 +6744,13 @@
+     forEachWebContentProcess([&](auto& webProcess, auto pageID) {
+         webProcess.send(Messages::WebPage::DidSetTextZoomFactor(m_textZoomFactor), pageID);
+     });
++    // armbrowser: a cross-site navigation loads in a new (provisional) process
++    // that got the zoom of the previous site at creation. Without this, a zoom
++    // set while the load is provisional only reached the old process, the new
++    // document was laid out at the wrong zoom and fixed to the right one later
++    // by a resize, which left white margins on some sites.
++    if (RefPtr provisionalPage = m_provisionalPage)
++        provisionalPage->send(Messages::WebPage::DidSetTextZoomFactor(m_textZoomFactor));
+ }
+ 
+ void WebPageProxy::setPageZoomFactor(double zoomFactor)
+@@ -6761,6 +6768,13 @@
+     forEachWebContentProcess([&](auto& webProcess, auto pageID) {
+         webProcess.send(Messages::WebPage::DidSetPageZoomFactor(m_pageZoomFactor), pageID);
+     });
++    // armbrowser: a cross-site navigation loads in a new (provisional) process
++    // that got the zoom of the previous site at creation. Without this, a zoom
++    // set while the load is provisional only reached the old process, the new
++    // document was laid out at the wrong zoom and fixed to the right one later
++    // by a resize, which left white margins on some sites.
++    if (RefPtr provisionalPage = m_provisionalPage)
++        provisionalPage->send(Messages::WebPage::DidSetPageZoomFactor(m_pageZoomFactor));
+ }
+ 
+ void WebPageProxy::setPageAndTextZoomFactors(double pageZoomFactor, double textZoomFactor)

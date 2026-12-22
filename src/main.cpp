@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "adblock/AdBlocker.h"
 #include "browser/AppSettings.h"
+#include "browser/SingleInstance.h"
 #include "resources/ResourceManager.h"
 
 #include <KAboutData>
@@ -37,6 +38,15 @@ int main(int argc, char* argv[])
     QGuiApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("org.armbrowser.ArmBrowser"),
         QIcon(QStringLiteral(":/icons/org.armbrowser.ArmBrowser.svg"))));
 
+    QStringList urls;
+    for (int i = 1; i < argc; ++i)
+        urls << QUrl::fromUserInput(QString::fromLocal8Bit(argv[i]), QDir::currentPath()).toString();
+
+    // Браузер уже запущен — адреса открываются в нём (до cgroup и движка).
+    SingleInstance instance;
+    if (!instance.registerOrForward(urls))
+        return 0;
+
     // Браузер переезжает в собственную cgroup до запуска процессов WebKit,
     // чтобы все они унаследовали лимиты.
     ResourceManager::instance()->initialize();
@@ -50,9 +60,6 @@ int main(int argc, char* argv[])
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextObject(new KLocalizedContext(&engine));
 
-    QStringList urls;
-    for (int i = 1; i < argc; ++i)
-        urls << QUrl::fromUserInput(QString::fromLocal8Bit(argv[i]), QDir::currentPath()).toString();
     engine.setInitialProperties({
         { QStringLiteral("startUrls"), urls },
         { QStringLiteral("frameless"), AppSettings::instance()->tabsInTitleBar() },
@@ -61,5 +68,6 @@ int main(int argc, char* argv[])
     engine.loadFromModule("org.armbrowser", "Main");
     if (engine.rootObjects().isEmpty())
         return 1;
+    instance.setTarget(engine.rootObjects().constFirst());
     return app.exec();
 }

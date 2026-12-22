@@ -287,6 +287,7 @@ private:
     QString m_hoveredLink;
     QPointF m_lastPressPos { -1, -1 };
     bool m_active = true;
+    bool m_pageFocused = false;
     bool m_componentComplete = false;
     bool m_renderingInitialized = false;
     bool m_sceneGraphReady = false;

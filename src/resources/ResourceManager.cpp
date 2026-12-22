@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ResourceManager.h"
 
+#include "browser/SitePermissions.h"
 #include "browser/TabModel.h"
 #include "webview/ArmWebView.h"
 
@@ -637,6 +638,14 @@ void ResourceManager::computeLoad()
 
 // --- Политика вкладок -------------------------------------------------------
 
+// Вкладку нельзя усыплять: играет звук, идёт звонок или сайт отмечен «Не
+// усыплять» (мессенджеры, теряющие вход после долгой заморозки).
+static bool keepAwake(const TabModel::Tab& tab, const ArmWebView* view)
+{
+    return tab.playingAudio || (view && view->isCapturingMedia())
+        || SitePermissions::instance()->keepActive(tab.url);
+}
+
 void ResourceManager::applyPolicy()
 {
     if (!m_tabs)
@@ -652,9 +661,7 @@ void ResourceManager::applyPolicy()
         const auto& tab = m_tabs->tab(i);
         if (i == current || tab.unloaded)
             continue;
-        ArmWebView* view = m_tabs->viewAt(i);
-        const bool busy = tab.playingAudio || (view && view->isCapturingMedia());
-        if (busy)
+        if (keepAwake(tab, m_tabs->viewAt(i)))
             continue;
         const qint64 idleSec = tab.lastActive.secsTo(now);
         if (idleSec >= qint64(m_unloadAfterMinutes) * 60) {
@@ -706,7 +713,7 @@ void ResourceManager::applyPolicy()
         int oldest = -1;
         for (int i = 0; i < m_tabs->rowCount(); ++i) {
             const auto& tab = m_tabs->tab(i);
-            if (i == current || tab.unloaded || tab.playingAudio)
+            if (i == current || tab.unloaded || keepAwake(tab, m_tabs->viewAt(i)))
                 continue;
             if (oldest < 0 || tab.lastActive < m_tabs->tab(oldest).lastActive)
                 oldest = i;
@@ -803,7 +810,7 @@ QVariantMap ResourceManager::checkNewTab(const QUrl& url) const
     if (m_tabs) {
         for (int i = 0; i < m_tabs->rowCount(); ++i) {
             const auto& tab = m_tabs->tab(i);
-            if (i == m_tabs->currentIndex() || tab.unloaded || tab.playingAudio)
+            if (i == m_tabs->currentIndex() || tab.unloaded || keepAwake(tab, m_tabs->viewAt(i)))
                 continue;
             candidates.append({ i, tab.lastActive, tabMemory(tab.uid) });
         }
@@ -837,7 +844,7 @@ int ResourceManager::unloadToFit(qreal bytes)
     QList<int> order;
     for (int i = 0; i < m_tabs->rowCount(); ++i) {
         const auto& tab = m_tabs->tab(i);
-        if (i != m_tabs->currentIndex() && !tab.unloaded && !tab.playingAudio)
+        if (i != m_tabs->currentIndex() && !tab.unloaded && !keepAwake(tab, m_tabs->viewAt(i)))
             order << i;
     }
     std::sort(order.begin(), order.end(), [this](int a, int b) { return m_tabs->tab(a).lastActive < m_tabs->tab(b).lastActive; });

@@ -1,33 +1,29 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- ARM Browser: гранёная плитка-«камень» (Radxa ROCK) со шкалой скорости.
-     Плоская графика, свой фон — одинаково читается на светлой и тёмной теме. -->
+<!-- ARM Browser: шкала скорости со стрелкой-указателем мыши (быстрый и
+     экономный просмотр), без подложки. Цвета средней яркости с более тёмной
+     обводкой: значок одинаково читается на светлой и тёмной теме. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <defs>
-    <clipPath id="tile">
-      <rect x="4" y="4" width="56" height="56" rx="15"/>
-    </clipPath>
-  </defs>
-  <g clip-path="url(#tile)">
-    <!-- грани «камня»: три плоских тона одного цвета -->
-    <rect x="0" y="0" width="64" height="64" fill="#168a7e"/>
-    <path d="M0 0 H64 V20 L40 11 L0 28 Z" fill="#26b3a2"/>
-    <path d="M40 11 L64 20 V0 Z" fill="#2fc2b0"/>
-    <path d="M0 64 V46 L24 55 L64 41 V64 Z" fill="#0e655d"/>
+  <!-- шкала: дуга 270°, разрыв снизу; тёмный кант + светлая грань -->
+  <path d="M14.32 50.68 A25 25 0 1 1 49.68 50.68" fill="none" stroke="#0e655d" stroke-width="11" stroke-linecap="round"/>
+  <path d="M14.32 50.68 A25 25 0 1 1 49.68 50.68" fill="none" stroke="#26b3a2" stroke-width="7" stroke-linecap="round"/>
+  <!-- деления -->
+  <g stroke="#168a7e" stroke-width="3.4" stroke-linecap="round">
+    <path d="M32 18.5 V14.5"/>
+    <path d="M19.44 25.75 L15.98 23.75"/>
+    <path d="M44.56 25.75 L48.02 23.75"/>
   </g>
-  <!-- тонкая обводка, чтобы плитка не сливалась с фоном того же цвета -->
-  <rect x="4.5" y="4.5" width="55" height="55" rx="14.5" fill="none" stroke="#0b4f49" stroke-opacity="0.35"/>
-  <!-- шкала: дуга 270°, разрыв снизу -->
-  <path d="M19.27 46.73 A18 18 0 1 1 44.73 46.73" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
-  <!-- деления на шкале -->
-  <g stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" opacity="0.9">
-    <path d="M32 23.5 V20.5"/>
-    <path d="M22.9 28.75 L20.3 27.25"/>
-    <path d="M41.1 28.75 L43.7 27.25"/>
+  <!-- стрелка: древко и наконечник-курсор; тёмный кант, затем заливка -->
+  <g stroke="#a84a14" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 33 L40.76 22.6" stroke-width="6.4"/>
+    <path d="M45.78 16.62 L42.74 29.33 L40.76 22.6 L33.77 21.82 Z" fill="#a84a14" stroke-width="2.4"/>
   </g>
-  <!-- стрелка шкалы — указатель мыши: быстрый и экономный просмотр -->
-  <path d="M32 34 L38.74 26" stroke="#ff8a3d" stroke-width="3.2" stroke-linecap="round"/>
-  <path d="M42.6 21.4 L40.26 31.18 L38.74 26 L33.36 25.4 Z" fill="#ff8a3d"/>
-  <circle cx="32" cy="34" r="4.2" fill="#ffffff"/>
-  <circle cx="32" cy="34" r="1.7" fill="#ff8a3d"/>
+  <g stroke="#ff8a3d" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 33 L40.76 22.6" stroke-width="4.2"/>
+    <path d="M45.78 16.62 L42.74 29.33 L40.76 22.6 L33.77 21.82 Z" fill="#ff8a3d" stroke-width="0.4"/>
+  </g>
+  <!-- ось стрелки -->
+  <circle cx="32" cy="33" r="6.2" fill="#a84a14"/>
+  <circle cx="32" cy="33" r="5" fill="#ff8a3d"/>
+  <circle cx="32" cy="33" r="2.1" fill="#ffffff"/>
 </svg>

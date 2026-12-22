@@ -296,6 +296,18 @@ QQC2.ToolBar {
                         onTriggered: autoplayMenu.choose(SitePermissions.AutoplayDeny)
                     }
                 }
+                // Вкладки сайта не замораживаются и не выгружаются в фоне.
+                QQC2.MenuItem {
+                    icon.name: "system-suspend-inhibited"
+                    text: i18nc("@action:inmenu", "Не усыплять этот сайт")
+                    enabled: adblockItem.webPage
+                    checkable: true
+                    checked: {
+                        SitePermissions.entries;
+                        return bar.view ? SitePermissions.keepActive(bar.view.url) : false;
+                    }
+                    onTriggered: SitePermissions.setKeepActive(bar.view.url, checked)
+                }
                 QQC2.MenuItem {
                     icon.name: "folder-download"
                     text: i18nc("@action:inmenu", "Загрузки")

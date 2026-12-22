@@ -56,6 +56,17 @@ Kirigami.AbstractApplicationWindow {
         return false;
     }
 
+    // Адреса от повторного запуска браузера (ссылка из другой программы,
+    // когда он браузер по умолчанию): открываем вкладками в этом окне.
+    function openExternalUrls(urls) {
+        if (root.visibility === Window.Minimized)
+            root.showNormal();
+        for (let i = 0; i < urls.length; ++i)
+            requestTab(urls[i], false, tabModel.count - 1);
+        root.raise();
+        root.requestActivate();
+    }
+
     function newTab() {
         if (requestTab("about:blank", false, tabModel.count - 1))
             toolBar.focusAddress();

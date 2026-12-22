@@ -33,6 +33,20 @@ SitePermissions* SitePermissions::create(QQmlEngine*, QJSEngine*)
 SitePermissions::SitePermissions(QObject* parent)
     : QObject(parent)
 {
+    // Однократно: eXpress и Max теряют вход, если их вкладка долго простояла
+    // замороженной или выгруженной, поэтому их не усыпляем с самого начала.
+    // Пользователь может снять отметку, повторно она не появится.
+    KConfigGroup meta(KSharedConfig::openStateConfig(), QStringLiteral("SitePermissionsDefaults"));
+    if (meta.readEntry("Version", 0) < 1) {
+        KConfigGroup group = permissionsGroup();
+        for (const char* site : { "https://corp.express", "https://web.max.ru" }) {
+            const QString key = QLatin1String(site) + kSeparator + QLatin1String("keepactive");
+            if (!group.hasKey(key))
+                group.writeEntry(key, true);
+        }
+        meta.writeEntry("Version", 1);
+        meta.sync();
+    }
 }
 
 QString SitePermissions::siteFor(const QUrl& url)
@@ -93,8 +107,11 @@ QVariantList SitePermissions::entries() const
             entry.insert(QStringLiteral("microphone"), int(Ask));
             entry.insert(QStringLiteral("display"), int(Ask));
             entry.insert(QStringLiteral("autoplay"), -1);
+            entry.insert(QStringLiteral("keepActive"), false);
         }
-        if (kind == QLatin1String("autoplay"))
+        if (kind == QLatin1String("keepactive"))
+            entry.insert(QStringLiteral("keepActive"), group.readEntry(key, false));
+        else if (kind == QLatin1String("autoplay"))
             entry.insert(kind, group.readEntry(key, int(AutoplayWithoutSound)));
         else
             entry.insert(kind, group.readEntry(key, false) ? int(Allow) : int(Deny));
@@ -139,6 +156,29 @@ void SitePermissions::setAutoplay(const QUrl& url, int policy)
         group.deleteEntry(key);
     else
         group.writeEntry(key, qBound(int(AutoplayAllow), policy, int(AutoplayDeny)));
+    group.sync();
+    Q_EMIT changed();
+}
+
+bool SitePermissions::keepActive(const QUrl& url) const
+{
+    const QString site = siteFor(url);
+    if (site.isEmpty())
+        return false;
+    return permissionsGroup().readEntry(site + kSeparator + QLatin1String("keepactive"), false);
+}
+
+void SitePermissions::setKeepActive(const QUrl& url, bool keep)
+{
+    const QString site = siteFor(url);
+    if (site.isEmpty())
+        return;
+    KConfigGroup group = permissionsGroup();
+    const QString key = site + kSeparator + QLatin1String("keepactive");
+    if (keep)
+        group.writeEntry(key, true);
+    else
+        group.deleteEntry(key);
     group.sync();
     Q_EMIT changed();
 }

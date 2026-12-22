@@ -355,10 +355,6 @@ void ArmWebView::tryCreateWebView()
     connectSignals();
     updateMapping();
     updateToplevelState();
-    // Фокус мог прийти раньше, чем создан веб-вид (вкладка при запуске):
-    // передаём его странице, иначе document.hasFocus() остаётся false.
-    if (hasActiveFocus())
-        wpe_view_focus_in(WPE_VIEW(view));
 
     if (!adopted) {
         if (!m_pendingUrl.isEmpty())
@@ -552,6 +548,7 @@ void ArmWebView::setActive(bool active)
         return;
     m_active = active;
     updateMapping();
+    updateToplevelState();
     update();
     Q_EMIT activeChanged();
 }
@@ -774,9 +771,24 @@ void ArmWebView::updateToplevelState()
         state |= WPE_TOPLEVEL_STATE_MAXIMIZED;
     if (states & Qt::WindowFullScreen)
         state |= WPE_TOPLEVEL_STATE_FULLSCREEN;
-    if (window()->isActive() && m_active)
+    const bool foreground = window()->isActive() && m_active;
+    if (foreground)
         state |= WPE_TOPLEVEL_STATE_ACTIVE;
     wpe_toplevel_state_changed(toplevel, static_cast<WPEToplevelState>(state));
+
+    // Страница в фокусе, пока её вкладка выбрана и окно браузера активно, как
+    // в Firefox при обычной работе. Раньше фокус странице давал только фокус
+    // клавиатуры Qt: после щелчка по кнопке закладки или вкладки он оставался
+    // на кнопке, document.hasFocus() был false, и eXpress не показывал QR-код
+    // до щелчка по странице. Клавиши всё равно получает только элемент с
+    // фокусом Qt, поэтому ввод в адресную строку на страницу не попадает.
+    if (foreground != m_pageFocused) {
+        m_pageFocused = foreground;
+        if (foreground)
+            wpe_view_focus_in(WPE_VIEW(view));
+        else
+            wpe_view_focus_out(WPE_VIEW(view));
+    }
 }
 
 bool ArmWebView::toplevelSetFullscreen(bool fullscreen)
@@ -854,14 +866,13 @@ void ArmWebView::touchEvent(QTouchEvent* event)
 
 void ArmWebView::focusInEvent(QFocusEvent*)
 {
-    if (auto* view = wpeView())
-        wpe_view_focus_in(WPE_VIEW(view));
+    // Фокус страницы определяется вкладкой и окном (updateToplevelState).
+    updateToplevelState();
 }
 
 void ArmWebView::focusOutEvent(QFocusEvent*)
 {
-    if (auto* view = wpeView())
-        wpe_view_focus_out(WPE_VIEW(view));
+    updateToplevelState();
 }
 
 // --- Сигналы WebKit ---------------------------------------------------------

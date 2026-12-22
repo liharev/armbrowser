@@ -17,9 +17,9 @@ class SitePermissions : public QObject {
     QML_ELEMENT
     QML_SINGLETON
 
-    // [{ site, camera, microphone, display, autoplay }], где значение вида:
-    // 1 — разрешено, 0 — запрещено, -1 — спрашивать; autoplay — значение
-    // Autoplay или -1 (по умолчанию: без звука).
+    // [{ site, camera, microphone, display, autoplay, keepActive }], где
+    // значение вида: 1 — разрешено, 0 — запрещено, -1 — спрашивать; autoplay —
+    // значение Autoplay или -1 (по умолчанию: без звука); keepActive — bool.
     Q_PROPERTY(QVariantList entries READ entries NOTIFY changed)
 
 public:
@@ -45,6 +45,12 @@ public:
     Q_ENUM(Autoplay)
     Q_INVOKABLE int autoplay(const QUrl& url) const;
     Q_INVOKABLE void setAutoplay(const QUrl& url, int policy);
+
+    // «Не усыплять»: вкладки сайта не замораживаются и не выгружаются в
+    // фоне (как «Всегда держать активными» в Chrome). Нужно мессенджерам,
+    // которые теряют вход, если долго простоят замороженными.
+    Q_INVOKABLE bool keepActive(const QUrl& url) const;
+    Q_INVOKABLE void setKeepActive(const QUrl& url, bool keep);
 
 Q_SIGNALS:
     void changed();
