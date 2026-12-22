@@ -63,7 +63,7 @@ void AppSettings::makeDefaultBrowser()
     KConfigGroup defaults(&mimeApps, QStringLiteral("Default Applications"));
     KConfigGroup added(&mimeApps, QStringLiteral("Added Associations"));
     for (const char* mime : kBrowserMimeTypes) {
-        defaults.writeXdgListEntry(mime, { kDesktopFile });
+        defaults.writeXdgListEntry(mime, QStringList { kDesktopFile });
         // В списке связей — первым, остальные браузеры остаются выбором.
         QStringList list = added.readXdgListEntry(mime);
         list.removeAll(kDesktopFile);
@@ -75,7 +75,7 @@ void AppSettings::makeDefaultBrowser()
     // Настройка KDE «Веб-браузер» в «Приложениях по умолчанию».
     KConfig globals(QStringLiteral("kdeglobals"), KConfig::NoGlobals);
     KConfigGroup general(&globals, QStringLiteral("General"));
-    general.writeEntry("BrowserApplication", kDesktopFile);
+    general.writeEntry("BrowserApplication", QString(kDesktopFile));
     globals.sync();
 
     refreshDefaultBrowser();
