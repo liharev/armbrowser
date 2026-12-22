@@ -525,17 +525,26 @@ static void storeSiteZoom(const QUrl& url, double zoom)
     group.sync();
 }
 
-static void applyZoomFor(WebKitWebView* webView, const QUrl& url)
+static bool debugLayout()
+{
+    static const bool enabled = qEnvironmentVariableIntValue("ARMBROWSER_DEBUG_LAYOUT") == 1;
+    return enabled;
+}
+
+static void applyZoomFor(WebKitWebView* webView, const QUrl& url, const char* reason)
 {
     const double zoom = siteZoom(url);
-    if (!qFuzzyCompare(webkit_web_view_get_zoom_level(webView), zoom))
+    const double current = webkit_web_view_get_zoom_level(webView);
+    if (debugLayout())
+        qInfo("ARMZOOM %s %s%s current %.2f site %.2f", reason, qPrintable(url.host()), qPrintable(url.path()), current, zoom);
+    if (!qFuzzyCompare(current, zoom))
         webkit_web_view_set_zoom_level(webView, zoom);
 }
 
 static void applySiteZoom(WebKitWebView* webView)
 {
     const char* uri = webkit_web_view_get_uri(webView);
-    applyZoomFor(webView, QUrl(QString::fromUtf8(uri ? uri : "")));
+    applyZoomFor(webView, QUrl(QString::fromUtf8(uri ? uri : "")), "current");
 }
 
 void ArmWebView::setZoomFactor(double factor)
@@ -674,6 +683,8 @@ void ArmWebView::geometryChange(const QRectF& newGeometry, const QRectF& oldGeom
     if (size.width() <= 0 || size.height() <= 0)
         return;
     m_size = size;
+    if (debugLayout())
+        qInfo("ARMZOOM view size %dx%d", size.width(), size.height());
     if (auto* view = wpeView()) {
         if (auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view)))
             wpe_toplevel_resize(toplevel, size.width(), size.height());
@@ -1092,7 +1103,7 @@ gboolean ArmWebView::onDecidePolicy(WebKitWebView* webView, WebKitPolicyDecision
         // раскладывался в масштабе прошлого сайта и исправлялся потом, по
         // событию resize, а VK WorkSpace и другие оставались с белыми полями.
         if (webkit_navigation_action_is_main_frame(action))
-            applyZoomFor(webView, url);
+            applyZoomFor(webView, url, "navigation");
         // Автовоспроизведение — по настройке сайта, на который идёт переход.
         // Действует правило главного документа; переходы во фреймах его не
         // меняют.

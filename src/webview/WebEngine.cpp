@@ -213,6 +213,48 @@ WebKitWebView* WebEngine::createWebView()
     // скомпилированный фильтр общий и памяти на вкладку почти не занимает.
     auto userContent = GRef<WebKitUserContentManager>::adopt(webkit_user_content_manager_new());
     AdBlocker::instance()->registerContentManager(userContent.get());
+    // Отладка вёрстки (ARMBROWSER_DEBUG_LAYOUT=1 вместе с
+    // ARMBROWSER_DEBUG_CONSOLE=1): размеры области просмотра каждой
+    // страницы и фрейма — в журнал. Только адрес сайта и путь, без
+    // параметров: в них бывают почта и токены.
+    if (qEnvironmentVariableIntValue("ARMBROWSER_DEBUG_LAYOUT") == 1) {
+        static const char kLayoutProbe[] = R"JS((function () {
+  const id = (top === self ? 'top ' : 'frame ') + location.host + location.pathname;
+  const el = (x, y) => {
+    const e = document.elementFromPoint(x, y);
+    return e ? e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') : '-';
+  };
+  const r = (what) => {
+    const d = document.documentElement;
+    console.log('ARMLAYOUT', id, what, 'inner', innerWidth + 'x' + innerHeight,
+      'client', d ? d.clientWidth + 'x' + d.clientHeight : '-', 'dpr', devicePixelRatio,
+      'corner', el(innerWidth - 4, innerHeight - 4), 'center', el(innerWidth / 2, innerHeight / 2));
+  };
+  r('start');
+  addEventListener('DOMContentLoaded', () => r('dom'));
+  addEventListener('load', () => { r('load'); setTimeout(() => r('load+2s'), 2000); });
+  addEventListener('resize', () => r('resize'));
+  addEventListener('pageshow', (e) => { if (e.persisted) r('pageshow-bfcache'); });
+  addEventListener('popstate', () => setTimeout(() => r('popstate'), 500));
+  for (const m of ['pushState', 'replaceState']) {
+    const orig = history[m];
+    history[m] = function () { const v = orig.apply(this, arguments); setTimeout(() => r(m), 800); return v; };
+  }
+  if (top === self) {
+    setInterval(() => {
+      for (const f of document.querySelectorAll('iframe')) {
+        const b = f.getBoundingClientRect();
+        if (b.width > 200 && b.height > 200)
+          console.log('ARMLAYOUT', id, 'iframe', (f.src || '').replace(/[?#].*/, ''), Math.round(b.width) + 'x' + Math.round(b.height));
+      }
+    }, 10000);
+  }
+})();)JS";
+        WebKitUserScript* script = webkit_user_script_new(kLayoutProbe, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
+        webkit_user_content_manager_add_script(userContent.get(), script);
+        webkit_user_script_unref(script);
+    }
     return WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
         "display", wpeDisplay,
         "web-context", m_context.get(),
