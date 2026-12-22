@@ -1,0 +1,47 @@
+diff -ruN a/Source/WebCore/page/LocalFrame.cpp b/Source/WebCore/page/LocalFrame.cpp
+--- a/Source/WebCore/page/LocalFrame.cpp	2026-12-22 10:12:15.675690292 +0000
++++ b/Source/WebCore/page/LocalFrame.cpp	2026-12-22 10:12:33.516639591 +0000
+@@ -167,10 +167,22 @@
+ 
+ static inline float NODELETE parentPageZoomFactor(LocalFrame* frame)
+ {
+-    SUPPRESS_UNCOUNTED_LOCAL auto* parent = dynamicDowncast<LocalFrame>(frame->tree().parent());
++    SUPPRESS_UNCOUNTED_LOCAL auto* parent = frame->tree().parent();
+     if (!parent)
+         return 1;
+-    return parent->pageZoomFactor();
++    // armbrowser: page zoom is global to the page, so a new subframe takes
++    // the main frame's zoom rather than its parent's. A parent that missed
++    // a zoom change (e.g. a hidden iframe) used to pass a stale zoom down
++    // to every frame created in it: VK WorkSpace sections laid out at one
++    // zoom and drawn at another, with white margins.
++    SUPPRESS_UNCOUNTED_LOCAL auto* page = frame->page();
++    SUPPRESS_UNCOUNTED_LOCAL auto* main = page ? dynamicDowncast<LocalFrame>(&page->mainFrame()) : nullptr;
++    if (main && main != frame)
++        return main->pageZoomFactor();
++    SUPPRESS_UNCOUNTED_LOCAL auto* localParent = dynamicDowncast<LocalFrame>(parent);
++    if (localParent)
++        return localParent->pageZoomFactor();
++    return 1;
+ }
+ 
+ static inline float NODELETE parentTextZoomFactor(LocalFrame* frame)
+@@ -1092,8 +1104,17 @@
+         return;
+ 
+     RefPtr document = this->document();
+-    if (!document)
++    if (!document) {
++        // armbrowser: still record the zoom and pass it to the subframes,
++        // otherwise they keep the old zoom for good.
++        m_pageZoomFactor = pageZoomFactor;
++        m_textZoomFactor = textZoomFactor;
++        for (RefPtr child = tree().firstChild(); child; child = child->tree().nextSibling()) {
++            if (RefPtr localFrame = dynamicDowncast<LocalFrame>(child.get()))
++                localFrame->setPageAndTextZoomFactors(m_pageZoomFactor, m_textZoomFactor);
++        }
+         return;
++    }
+ 
+     protect(editor())->dismissCorrectionPanelAsIgnored();
+ 
