@@ -1,0 +1,38 @@
+diff -ruN a/Source/WebKit/UIProcess/API/glib/WebKitNavigationAction.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNavigationAction.cpp
+--- a/Source/WebKit/UIProcess/API/glib/WebKitNavigationAction.cpp	2026-12-22 09:30:17.221379714 +0000
++++ b/Source/WebKit/UIProcess/API/glib/WebKitNavigationAction.cpp	2026-12-22 09:30:17.249464132 +0000
+@@ -209,3 +209,20 @@
+     }
+     return navigation->frameName->data();
+ }
++
++/**
++ * webkit_navigation_action_is_main_frame:
++ * @navigation: a #WebKitNavigationAction
++ *
++ * armbrowser addition: whether @navigation loads the main frame (and not a
++ * subframe). Lets the browser apply per-site settings such as the page zoom
++ * before the new page is created, possibly in another web process.
++ *
++ * Returns: %TRUE if the target frame is the main frame
++ */
++gboolean webkit_navigation_action_is_main_frame(WebKitNavigationAction* navigation)
++{
++    g_return_val_if_fail(navigation, FALSE);
++    auto* frame = navigation->action->targetFrame();
++    return frame && frame->isMainFrame();
++}
+diff -ruN a/Source/WebKit/UIProcess/API/glib/WebKitNavigationAction.h.in b/Source/WebKit/UIProcess/API/glib/WebKitNavigationAction.h.in
+--- a/Source/WebKit/UIProcess/API/glib/WebKitNavigationAction.h.in	2026-12-22 09:30:17.227411074 +0000
++++ b/Source/WebKit/UIProcess/API/glib/WebKitNavigationAction.h.in	2026-12-22 09:30:17.249397845 +0000
+@@ -83,6 +83,10 @@
+ WEBKIT_API const char *
+ webkit_navigation_action_get_frame_name      (WebKitNavigationAction *navigation);
+ 
++/* armbrowser: whether the navigation targets the main frame. */
++WEBKIT_API gboolean
++webkit_navigation_action_is_main_frame       (WebKitNavigationAction *navigation);
++
+ G_END_DECLS
+ 
+ #endif

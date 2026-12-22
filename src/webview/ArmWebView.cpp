@@ -525,12 +525,17 @@ static void storeSiteZoom(const QUrl& url, double zoom)
     group.sync();
 }
 
+static void applyZoomFor(WebKitWebView* webView, const QUrl& url)
+{
+    const double zoom = siteZoom(url);
+    if (!qFuzzyCompare(webkit_web_view_get_zoom_level(webView), zoom))
+        webkit_web_view_set_zoom_level(webView, zoom);
+}
+
 static void applySiteZoom(WebKitWebView* webView)
 {
     const char* uri = webkit_web_view_get_uri(webView);
-    const double zoom = siteZoom(QUrl(QString::fromUtf8(uri ? uri : "")));
-    if (!qFuzzyCompare(webkit_web_view_get_zoom_level(webView), zoom))
-        webkit_web_view_set_zoom_level(webView, zoom);
+    applyZoomFor(webView, QUrl(QString::fromUtf8(uri ? uri : "")));
 }
 
 void ArmWebView::setZoomFactor(double factor)
@@ -931,8 +936,11 @@ void ArmWebView::onLoadChanged(WebKitWebView* webView, WebKitLoadEvent event, Ar
         Q_EMIT self->historyChanged();
 }
 
-gboolean ArmWebView::onLoadFailed(WebKitWebView*, WebKitLoadEvent, const char* uri, GError* error, ArmWebView* self)
+gboolean ArmWebView::onLoadFailed(WebKitWebView* webView, WebKitLoadEvent, const char* uri, GError* error, ArmWebView* self)
 {
+    // Переход отменён или стал загрузкой файла: масштаб, заданный заранее
+    // для нового сайта (onDecidePolicy), возвращаем текущему.
+    applySiteZoom(webView);
     if (!g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED))
         Q_EMIT self->loadFailed(QUrl(QString::fromUtf8(uri)), QString::fromUtf8(error->message));
     return FALSE; // показать стандартную страницу ошибки WebKit
@@ -1062,7 +1070,7 @@ gboolean ArmWebView::onPermissionRequest(WebKitWebView* webView, WebKitPermissio
     return TRUE;
 }
 
-gboolean ArmWebView::onDecidePolicy(WebKitWebView*, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, ArmWebView* self)
+gboolean ArmWebView::onDecidePolicy(WebKitWebView* webView, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, ArmWebView* self)
 {
     if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION)
         return FALSE;
@@ -1076,6 +1084,13 @@ gboolean ArmWebView::onDecidePolicy(WebKitWebView*, WebKitPolicyDecision* decisi
     const bool newTab = webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
         && (button == 2 || (button == 1 && ctrl));
     if (!newTab) {
+        // Масштаб нового сайта — до создания его страницы. Переход на другой
+        // сайт загружается в новом процессе, и тот получает масштаб в момент
+        // создания; если задать его позже (в начале загрузки), документ
+        // раскладывался в масштабе прошлого сайта и исправлялся потом, по
+        // событию resize, а VK WorkSpace и другие оставались с белыми полями.
+        if (webkit_navigation_action_is_main_frame(action))
+            applyZoomFor(webView, url);
         // Автовоспроизведение — по настройке сайта, на который идёт переход.
         // Действует правило главного документа; переходы во фреймах его не
         // меняют.

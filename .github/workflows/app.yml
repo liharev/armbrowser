@@ -38,7 +38,8 @@ jobs:
             qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-declarative-private-dev \
             qt6-declarative-dev-tools libkirigami-dev libkf6coreaddons-dev libkf6i18n-dev \
             libkf6config-dev libepoxy-dev libglib2.0-dev libsoup-3.0-dev dpkg-dev file \
-            qml6-module-org-kde-kirigami qml6-module-qtquick-dialogs
+            qml6-module-org-kde-kirigami qml6-module-qtquick-dialogs \
+            qml6-module-org-kde-kirigamiaddons-settings qml6-module-org-kde-kirigamiaddons-formcard
 
       - name: Найти последний собранный движок
         id: wpe

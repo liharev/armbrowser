@@ -17,7 +17,11 @@ qt_add_qml_module(armbrowser
         qml/AdmissionMessage.qml
         qml/PageContextMenu.qml
         qml/DownloadsButton.qml
-        qml/SettingsDialog.qml
+        qml/settings/SettingsGeneralPage.qml
+        qml/settings/SettingsNetworkPage.qml
+        qml/settings/SettingsPerformancePage.qml
+        qml/settings/SettingsAdBlockPage.qml
+        qml/settings/SettingsSitesPage.qml
         qml/LibraryDialog.qml
         qml/BookmarksBar.qml
         qml/WindowControls.qml

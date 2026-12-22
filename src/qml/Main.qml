@@ -4,6 +4,7 @@ import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import QtQuick.Window
 import org.kde.kirigami as Kirigami
+import org.kde.kirigamiaddons.settings as KirigamiSettings
 import org.armbrowser
 
 Kirigami.AbstractApplicationWindow {
@@ -116,7 +117,7 @@ Kirigami.AbstractApplicationWindow {
     }
 
     function showSettings() {
-        settingsDialog.open();
+        settingsView.open();
     }
 
     function closeCurrentTab() {
@@ -234,9 +235,44 @@ Kirigami.AbstractApplicationWindow {
         }
     }
 
-    SettingsDialog {
-        id: settingsDialog
-        appWindowFrameless: root.frameless
+    // Настройки — отдельное окно KDE со списком разделов (Kirigami Addons),
+    // как в других приложениях Plasma.
+    KirigamiSettings.ConfigurationView {
+        id: settingsView
+        title: i18nc("@title:window", "Настройки — ARM Browser")
+        modules: [
+            KirigamiSettings.ConfigurationModule {
+                moduleId: "general"
+                text: i18nc("@title", "Общие")
+                icon.name: "preferences-system-symbolic"
+                page: () => Qt.createComponent("org.armbrowser", "SettingsGeneralPage")
+                initialProperties: () => ({ appWindowFrameless: root.frameless })
+            },
+            KirigamiSettings.ConfigurationModule {
+                moduleId: "network"
+                text: i18nc("@title", "Сеть")
+                icon.name: "network-wired-symbolic"
+                page: () => Qt.createComponent("org.armbrowser", "SettingsNetworkPage")
+            },
+            KirigamiSettings.ConfigurationModule {
+                moduleId: "performance"
+                text: i18nc("@title", "Производительность")
+                icon.name: "speedometer"
+                page: () => Qt.createComponent("org.armbrowser", "SettingsPerformancePage")
+            },
+            KirigamiSettings.ConfigurationModule {
+                moduleId: "adblock"
+                text: i18nc("@title", "Блокировка рекламы")
+                icon.name: "preferences-web-browser-adblock"
+                page: () => Qt.createComponent("org.armbrowser", "SettingsAdBlockPage")
+            },
+            KirigamiSettings.ConfigurationModule {
+                moduleId: "sites"
+                text: i18nc("@title", "Сайты")
+                icon.name: "preferences-web-browser-cookies"
+                page: () => Qt.createComponent("org.armbrowser", "SettingsSitesPage")
+            }
+        ]
     }
 
     // Без системной рамки края окна для изменения размера — свои.
