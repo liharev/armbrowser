@@ -341,9 +341,9 @@ void ArmWebView::tryCreateWebView()
 
     if (auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view))) {
         arm_toplevel_qt_set_client(ARM_TOPLEVEL_QT(toplevel), this);
-        if (m_size.isValid())
-            wpe_toplevel_resize(toplevel, m_size.width(), m_size.height());
     }
+    arm_view_qt_set_input_scale(view, m_zoom);
+    resizeToplevel();
     updateScale();
 
     GErrorPtr error;
@@ -479,7 +479,7 @@ double ArmWebView::screenScale() const
 
 double ArmWebView::zoomFactor() const
 {
-    return m_webView ? webkit_web_view_get_zoom_level(m_webView.get()) : 1.0;
+    return m_zoom;
 }
 
 // Масштаб запоминается для сайта (как в Firefox): 110 % на одной странице
@@ -540,20 +540,54 @@ static bool debugLayout()
     return enabled;
 }
 
-static void applyZoomFor(WebKitWebView* webView, const QUrl& url, const char* reason)
+void ArmWebView::applyZoomFor(const QUrl& url, const char* reason)
 {
     const double zoom = siteZoom(url);
-    const double current = webkit_web_view_get_zoom_level(webView);
     if (debugLayout())
-        qInfo("ARMZOOM %s %s%s current %.2f site %.2f", reason, qPrintable(url.host()), qPrintable(url.path()), current, zoom);
-    if (!qFuzzyCompare(current, zoom))
-        webkit_web_view_set_zoom_level(webView, zoom);
+        qInfo("ARMZOOM %s %s%s current %.2f site %.2f", reason, qPrintable(url.host()), qPrintable(url.path()), m_zoom, zoom);
+    applyZoom(zoom);
 }
 
-static void applySiteZoom(WebKitWebView* webView)
+void ArmWebView::applySiteZoom()
 {
-    const char* uri = webkit_web_view_get_uri(webView);
-    applyZoomFor(webView, QUrl(QString::fromUtf8(uri ? uri : "")), "current");
+    const char* uri = m_webView ? webkit_web_view_get_uri(m_webView.get()) : nullptr;
+    applyZoomFor(QUrl(QString::fromUtf8(uri ? uri : "")), "current");
+}
+
+// Масштаб страницы — как в Chrome, через масштаб вида, а не через «масштаб
+// страницы» WebKit: страница получает плотность пикселей «масштаб окна ×
+// масштаб сайта» и область просмотра, уменьшенную во столько же раз.
+// Масштаб WebKit хранится у каждого фрейма отдельно и в 2.54 расходился
+// у скрытых фреймов (VK WorkSpace: раздел, показанный после перерыва,
+// нарисован меньше, чем разложен, — белые поля). Масштаб вида общий для
+// страницы и всех её фреймов, расходиться нечему.
+void ArmWebView::applyZoom(double zoom)
+{
+    zoom = qBound(0.3, zoom, 5.0);
+    if (qFuzzyCompare(zoom, m_zoom))
+        return;
+    m_zoom = zoom;
+    if (auto* view = wpeView())
+        arm_view_qt_set_input_scale(view, m_zoom);
+    updateScale();
+    resizeToplevel();
+    Q_EMIT zoomFactorChanged();
+}
+
+QSize ArmWebView::viewSize() const
+{
+    return QSize(qMax(1, qRound(m_size.width() / m_zoom)), qMax(1, qRound(m_size.height() / m_zoom)));
+}
+
+void ArmWebView::resizeToplevel()
+{
+    auto* view = wpeView();
+    if (!view || !m_size.isValid())
+        return;
+    if (auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view))) {
+        const QSize size = viewSize();
+        wpe_toplevel_resize(toplevel, size.width(), size.height());
+    }
 }
 
 void ArmWebView::setZoomFactor(double factor)
@@ -561,7 +595,7 @@ void ArmWebView::setZoomFactor(double factor)
     if (!m_webView)
         return;
     factor = qBound(0.3, factor, 5.0);
-    webkit_web_view_set_zoom_level(m_webView.get(), factor);
+    applyZoom(factor);
     storeSiteZoom(url(), factor);
 }
 
@@ -693,11 +727,8 @@ void ArmWebView::geometryChange(const QRectF& newGeometry, const QRectF& oldGeom
         return;
     m_size = size;
     if (debugLayout())
-        qInfo("ARMZOOM view size %dx%d", size.width(), size.height());
-    if (auto* view = wpeView()) {
-        if (auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view)))
-            wpe_toplevel_resize(toplevel, size.width(), size.height());
-    }
+        qInfo("ARMZOOM view size %dx%d zoom %.2f", size.width(), size.height(), m_zoom);
+    resizeToplevel();
 }
 
 void ArmWebView::itemChange(ItemChange change, const ItemChangeData& data)
@@ -726,7 +757,8 @@ void ArmWebView::updateScale()
     QQuickWindow* win = window();
     if (!view || !win)
         return;
-    const double scale = win->effectiveDevicePixelRatio();
+    // С учётом масштаба сайта (applyZoom).
+    const double scale = win->effectiveDevicePixelRatio() * m_zoom;
     auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view));
     if (toplevel && scale > 0 && !qFuzzyCompare(wpe_toplevel_get_scale(toplevel), scale))
         wpe_toplevel_scale_changed(toplevel, scale);
@@ -956,7 +988,7 @@ void ArmWebView::onLoadChanged(WebKitWebView* webView, WebKitLoadEvent event, Ar
     // WorkSpace оставался с белыми полями справа и снизу.
     if (event == WEBKIT_LOAD_COMMITTED) {
         self->m_pageShown = true;
-        applySiteZoom(webView);
+        self->applySiteZoom();
     }
     if (event == WEBKIT_LOAD_COMMITTED || event == WEBKIT_LOAD_FINISHED)
         Q_EMIT self->historyChanged();
@@ -966,7 +998,7 @@ gboolean ArmWebView::onLoadFailed(WebKitWebView* webView, WebKitLoadEvent, const
 {
     // Переход отменён или стал загрузкой файла: масштаб, заданный заранее
     // для нового сайта (onDecidePolicy), возвращаем текущему.
-    applySiteZoom(webView);
+    self->applySiteZoom();
     if (!g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED))
         Q_EMIT self->loadFailed(QUrl(QString::fromUtf8(uri)), QString::fromUtf8(error->message));
     return FALSE; // показать стандартную страницу ошибки WebKit
@@ -1116,7 +1148,7 @@ gboolean ArmWebView::onDecidePolicy(WebKitWebView* webView, WebKitPolicyDecision
         // раскладывался в масштабе прошлого сайта и исправлялся потом, по
         // событию resize, а VK WorkSpace и другие оставались с белыми полями.
         if (webkit_navigation_action_is_main_frame(action))
-            applyZoomFor(webView, url, "navigation");
+            self->applyZoomFor(url, "navigation");
         // Автовоспроизведение — по настройке сайта, на который идёт переход.
         // Действует правило главного документа; переходы во фреймах его не
         // меняют.

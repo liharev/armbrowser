@@ -266,6 +266,11 @@ private:
     void connectSignals();
     void updateMapping();
     void updateScale();
+    void applyZoom(double zoom);
+    void applyZoomFor(const QUrl& url, const char* reason);
+    void applySiteZoom();
+    QSize viewSize() const;
+    void resizeToplevel();
 
     static void onNotifyUri(ArmWebView*);
     static void onNotifyTitle(ArmWebView*);
@@ -300,6 +305,7 @@ private:
     bool m_active = true;
     bool m_pageFocused = false;
     bool m_pageShown = false;
+    double m_zoom = 1.0; // масштаб сайта, через масштаб вида (applyZoom)
     bool m_componentComplete = false;
     bool m_renderingInitialized = false;
     bool m_sceneGraphReady = false;

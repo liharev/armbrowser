@@ -56,6 +56,9 @@ struct ArmViewQtPrivate {
 
     bool isHovering = false;
     std::optional<QPointF> lastMousePosition;
+    // Масштаб страницы (см. ArmWebView::applyZoom): координаты Qt делятся
+    // на него, страница работает в своих «увеличенных» CSS-пикселях.
+    double inputScale = 1.0;
 };
 
 struct _ArmViewQt {
@@ -307,6 +310,17 @@ static WPEModifiers mouseEventModifiers(QSinglePointEvent* event)
     return static_cast<WPEModifiers>(pointerModifiers(event->buttons()) | keyboardModifiers(event->modifiers()));
 }
 
+void arm_view_qt_set_input_scale(ArmViewQt* view, double scale)
+{
+    view->priv->inputScale = scale > 0 ? scale : 1.0;
+    view->priv->lastMousePosition.reset();
+}
+
+static QPointF viewPosition(ArmViewQt* view, const QPointF& position)
+{
+    return position / view->priv->inputScale;
+}
+
 static void dispatch(ArmViewQt* view, WPEEvent* event)
 {
     wpe_view_event(WPE_VIEW(view), event);
@@ -315,7 +329,7 @@ static void dispatch(ArmViewQt* view, WPEEvent* event)
 
 void arm_view_qt_dispatch_mouse_press(ArmViewQt* view, QMouseEvent* event)
 {
-    auto position = event->position();
+    auto position = viewPosition(view, event->position());
     auto button = buttonFromEvent(event);
     auto pressCount = wpe_view_compute_press_count(WPE_VIEW(view), position.x(), position.y(), button, event->timestamp());
     dispatch(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_DOWN, WPE_VIEW(view), WPE_INPUT_SOURCE_MOUSE, event->timestamp(),
@@ -324,7 +338,7 @@ void arm_view_qt_dispatch_mouse_press(ArmViewQt* view, QMouseEvent* event)
 
 static void dispatchPointerMove(ArmViewQt* view, QSinglePointEvent* event)
 {
-    auto position = event->position();
+    auto position = viewPosition(view, event->position());
     auto* priv = view->priv;
     auto delta = priv->lastMousePosition ? position - *priv->lastMousePosition : QPointF();
     priv->lastMousePosition = position;
@@ -339,20 +353,20 @@ void arm_view_qt_dispatch_mouse_move(ArmViewQt* view, QMouseEvent* event)
 
 void arm_view_qt_dispatch_mouse_release(ArmViewQt* view, QMouseEvent* event)
 {
-    auto position = event->position();
+    auto position = viewPosition(view, event->position());
     dispatch(view, wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, WPE_VIEW(view), WPE_INPUT_SOURCE_MOUSE, event->timestamp(),
         mouseEventModifiers(event), buttonFromEvent(event), position.x(), position.y(), 0));
 }
 
 void arm_view_qt_dispatch_wheel(ArmViewQt* view, QWheelEvent* event)
 {
-    auto position = event->position();
+    auto position = viewPosition(view, event->position());
     QPoint pixels = event->pixelDelta();
     bool precise = !pixels.isNull();
     double dx, dy;
     if (precise) {
-        dx = pixels.x();
-        dy = pixels.y();
+        dx = pixels.x() / view->priv->inputScale;
+        dy = pixels.y() / view->priv->inputScale;
     } else {
         // Qt: 120 единиц на щелчок колеса; WebKit ожидает число щелчков.
         QPointF ticks = event->angleDelta().toPointF() / 120.0;
@@ -378,7 +392,7 @@ void arm_view_qt_dispatch_hover_move(ArmViewQt* view, QHoverEvent* event)
 void arm_view_qt_dispatch_hover_leave(ArmViewQt* view, QHoverEvent* event)
 {
     view->priv->isHovering = false;
-    auto position = event->position();
+    auto position = viewPosition(view, event->position());
     dispatch(view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_LEAVE, WPE_VIEW(view), WPE_INPUT_SOURCE_MOUSE, event->timestamp(),
         static_cast<WPEModifiers>(keyboardModifiers(event->modifiers())), position.x(), position.y(), 0, 0));
     view->priv->lastMousePosition.reset();
@@ -426,7 +440,7 @@ void arm_view_qt_dispatch_touch(ArmViewQt* view, QTouchEvent* event)
     }
     auto modifiers = static_cast<WPEModifiers>(keyboardModifiers(event->modifiers()));
     for (const auto& point : event->points()) {
-        auto position = point.position();
+        auto position = viewPosition(view, point.position());
         dispatch(view, wpe_event_touch_new(type, WPE_VIEW(view), WPE_INPUT_SOURCE_TOUCHSCREEN, event->timestamp(),
             modifiers, point.id(), position.x(), position.y()));
     }

@@ -44,6 +44,8 @@ void arm_view_qt_dispatch_mouse_press(ArmViewQt*, QMouseEvent*);
 void arm_view_qt_dispatch_mouse_move(ArmViewQt*, QMouseEvent*);
 void arm_view_qt_dispatch_mouse_release(ArmViewQt*, QMouseEvent*);
 void arm_view_qt_dispatch_wheel(ArmViewQt*, QWheelEvent*);
+// Масштаб страницы: координаты событий делятся на него.
+void arm_view_qt_set_input_scale(ArmViewQt*, double scale);
 void arm_view_qt_dispatch_hover_enter(ArmViewQt*, QHoverEvent*);
 void arm_view_qt_dispatch_hover_move(ArmViewQt*, QHoverEvent*);
 void arm_view_qt_dispatch_hover_leave(ArmViewQt*, QHoverEvent*);
