@@ -130,6 +130,10 @@ class ArmWebView : public QQuickItem, public ArmViewHost, public ArmToplevelClie
     Q_PROPERTY(bool muted READ isMuted WRITE setMuted NOTIFY mutedChanged)
     Q_PROPERTY(QString hoveredLink READ hoveredLink NOTIFY hoveredLinkChanged)
     Q_PROPERTY(double zoomFactor READ zoomFactor WRITE setZoomFactor NOTIFY zoomFactorChanged)
+    // Масштаб окна в Plasma (1,25 при 125 %). Screen.devicePixelRatio в QML
+    // на Wayland с дробным масштабом даёт округлённое целое (2), поэтому
+    // берём фактический масштаб окна.
+    Q_PROPERTY(double screenScale READ screenScale NOTIFY screenScaleChanged)
     // Вкладка показана пользователю. Скрытая вкладка снимается с экрана
     // (WebKit останавливает анимации и замедляет таймеры) и отдаёт буферы GPU.
     Q_PROPERTY(bool active READ isActive WRITE setActive NOTIFY activeChanged)
@@ -157,6 +161,7 @@ public:
     void setMuted(bool);
     QString hoveredLink() const { return m_hoveredLink; }
     double zoomFactor() const;
+    double screenScale() const;
     void setZoomFactor(double);
     bool isActive() const { return m_active; }
     void setActive(bool);
@@ -189,6 +194,7 @@ Q_SIGNALS:
     void mutedChanged();
     void hoveredLinkChanged();
     void zoomFactorChanged();
+    void screenScaleChanged();
     void activeChanged();
     void webViewReadyChanged();
 

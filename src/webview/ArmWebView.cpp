@@ -284,6 +284,7 @@ void ArmWebView::componentComplete()
 
 void ArmWebView::onWindowChanged(QQuickWindow* win)
 {
+    Q_EMIT screenScaleChanged();
     disconnect(m_sceneGraphConnection);
     m_sceneGraphReady = false;
     if (!win)
@@ -469,6 +470,11 @@ void ArmWebView::setMuted(bool muted)
 {
     if (m_webView)
         webkit_web_view_set_is_muted(m_webView.get(), muted);
+}
+
+double ArmWebView::screenScale() const
+{
+    return window() ? window()->effectiveDevicePixelRatio() : 1.0;
 }
 
 double ArmWebView::zoomFactor() const
@@ -699,8 +705,10 @@ void ArmWebView::itemChange(ItemChange change, const ItemChangeData& data)
     QQuickItem::itemChange(change, data);
     if (change == ItemVisibleHasChanged)
         updateMapping();
-    else if (change == ItemDevicePixelRatioHasChanged)
+    else if (change == ItemDevicePixelRatioHasChanged) {
         updateScale();
+        Q_EMIT screenScaleChanged();
+    }
 }
 
 QScreen* ArmWebView::toplevelScreen() const

@@ -306,7 +306,8 @@ Kirigami.AbstractApplicationWindow {
     Shortcut { sequences: [StandardKey.PreviousChild, "Ctrl+PgUp"]; onActivated: tabModel.currentIndex = (tabModel.currentIndex - 1 + tabModel.count) % tabModel.count }
     // Масштаб страницы — в единицах KDE: 100 % страницы выглядят как масштаб
     // экрана в «Параметрах системы» (125 %), его и показываем исходным.
-    readonly property real screenScale: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
+    readonly property real screenScale: tabModel.currentView && tabModel.currentView.screenScale > 0
+        ? tabModel.currentView.screenScale : 1
     readonly property int screenScalePercent: Math.round(screenScale * 100)
     function zoomPercent(view) {
         return view ? Math.round(view.zoomFactor * screenScale * 100) : screenScalePercent;
