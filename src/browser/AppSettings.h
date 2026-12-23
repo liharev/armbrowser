@@ -19,6 +19,9 @@ class AppSettings : public QObject {
     // Браузер по умолчанию в системе: им открываются ссылки из других
     // программ (почта, мессенджеры, документы).
     Q_PROPERTY(bool defaultBrowser READ isDefaultBrowser NOTIFY defaultBrowserChanged)
+    // «0.2.0 (сборка 36)» и «WPE WebKit 2.54.5-12» — для раздела «Общие».
+    Q_PROPERTY(QString versionText READ versionText CONSTANT)
+    Q_PROPERTY(QString engineVersionText READ engineVersionText CONSTANT)
 
 public:
     static AppSettings* instance();
@@ -29,6 +32,8 @@ public:
     bool showBookmarksBar() const { return m_showBookmarksBar; }
     void setShowBookmarksBar(bool);
     bool isDefaultBrowser() const;
+    QString versionText() const;
+    QString engineVersionText() const;
     // Записывает браузер в mimeapps.list (ссылки и HTML) и в настройку KDE
     // «Веб-браузер по умолчанию» (kdeglobals, BrowserApplication).
     Q_INVOKABLE void makeDefaultBrowser();

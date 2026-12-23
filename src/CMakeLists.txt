@@ -58,6 +58,8 @@ target_include_directories(armbrowser PRIVATE
 )
 target_compile_definitions(armbrowser PRIVATE
     ARMBROWSER_VERSION="${PROJECT_VERSION}"
+    # Номер сборки CI (тот же, что в версии пакета ~ciN); 0 — локальная сборка.
+    ARMBROWSER_BUILD_NUMBER=$<IF:$<BOOL:$ENV{GITHUB_RUN_NUMBER}>,$ENV{GITHUB_RUN_NUMBER},0>
     ARMBROWSER_EXTENSIONS_DIR="${ARMBROWSER_EXTENSIONS_INSTALL_DIR}"
     QT_NO_KEYWORDS
 )

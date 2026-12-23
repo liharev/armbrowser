@@ -244,6 +244,7 @@ ArmWebView::~ArmWebView()
 {
     if (!m_webView)
         return;
+    g_object_set_data(G_OBJECT(m_webView.get()), "armbrowser-view", nullptr);
     g_signal_handlers_disconnect_by_data(m_webView.get(), this);
     if (auto* view = wpeView()) {
         arm_view_qt_detach_host(view);
@@ -373,6 +374,8 @@ void ArmWebView::tryCreateWebView()
 void ArmWebView::connectSignals()
 {
     auto* wv = m_webView.get();
+    // По веб-виду загрузки (WebEngine) находится вкладка, которая её начала.
+    g_object_set_data(G_OBJECT(wv), "armbrowser-view", this);
     g_signal_connect_swapped(wv, "notify::uri", G_CALLBACK(onNotifyUri), this);
     g_signal_connect_swapped(wv, "notify::title", G_CALLBACK(onNotifyTitle), this);
     g_signal_connect_swapped(wv, "notify::estimated-load-progress", G_CALLBACK(onNotifyProgress), this);
@@ -943,8 +946,10 @@ void ArmWebView::onLoadChanged(WebKitWebView* webView, WebKitLoadEvent event, Ar
     // старый: применение масштаба там возвращало масштаб прошлого сайта,
     // новая страница раскладывалась в нём и потом перестраивалась, а VK
     // WorkSpace оставался с белыми полями справа и снизу.
-    if (event == WEBKIT_LOAD_COMMITTED)
+    if (event == WEBKIT_LOAD_COMMITTED) {
+        self->m_pageShown = true;
         applySiteZoom(webView);
+    }
     if (event == WEBKIT_LOAD_COMMITTED || event == WEBKIT_LOAD_FINISHED)
         Q_EMIT self->historyChanged();
 }
@@ -1174,4 +1179,18 @@ gboolean ArmWebView::onContextMenu(WebKitWebView*, WebKitContextMenu*, WebKitHit
     self->m_lastPressPos = QPointF(-1, -1);
     Q_EMIT self->contextMenuRequested(info);
     return TRUE;
+}
+
+ArmWebView* ArmWebView::fromWebView(WebKitWebView* webView)
+{
+    return webView ? static_cast<ArmWebView*>(g_object_get_data(G_OBJECT(webView), "armbrowser-view")) : nullptr;
+}
+
+void ArmWebView::downloadStarted()
+{
+    // Как в Firefox: вкладка, открытая только ради скачивания (ссылка с
+    // target="_blank", window.open, щелчок колёсиком), так и не показала
+    // страницу — закрываем её, загрузка видна в «Загрузках».
+    if (!m_pageShown)
+        Q_EMIT downloadOnlyTab();
 }

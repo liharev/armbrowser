@@ -2,6 +2,7 @@
 #include "WebEngine.h"
 
 #include "ArmDisplayQt.h"
+#include "ArmWebView.h"
 #include "adblock/AdBlocker.h"
 #include "browser/DownloadModel.h"
 #include "NetworkSettings.h"
@@ -66,6 +67,8 @@ WebEngine::WebEngine()
     // проходят через сессию.
     g_signal_connect(m_session.get(), "download-started", G_CALLBACK(+[](WebKitNetworkSession*, WebKitDownload* download, gpointer) {
         DownloadModel::instance()->add(download);
+        if (ArmWebView* view = ArmWebView::fromWebView(webkit_download_get_web_view(download)))
+            view->downloadStarted();
     }), nullptr);
 
     // Процессы страниц: при приближении к пределу WebKit сам чистит кэши

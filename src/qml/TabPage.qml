@@ -94,6 +94,9 @@ Item {
             onOpenInNewTabRequested: (url, background) => page.appWindow.requestTab(url, background, page.index)
             onWebProcessReported: (nsPid, startTime) => Resources.registerTabProcess(page.uid, nsPid, startTime)
             onCloseRequested: page.tabs.closeTab(page.index)
+            // Вкладка открылась только ради скачивания: файл уже в «Загрузках».
+            // Единственную вкладку окна не закрываем.
+            onDownloadOnlyTab: if (page.tabs.count > 1) Qt.callLater(() => page.tabs.closeTab(page.tabs.indexOfUid(page.uid)))
             onFullscreenRequested: fullscreen => page.appWindow.setContentFullscreen(fullscreen)
 
             onScriptDialogRequested: request => {

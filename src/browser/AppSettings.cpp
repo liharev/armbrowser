@@ -2,12 +2,16 @@
 #include "AppSettings.h"
 
 #include <KConfig>
+#include <KLocalizedString>
 #include <KConfigGroup>
 #include <KSharedConfig>
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QQmlEngine>
 #include <QStandardPaths>
+
+#include <wpe/webkit.h>
 
 AppSettings* AppSettings::instance()
 {
@@ -29,6 +33,32 @@ AppSettings::AppSettings(QObject* parent)
     m_tabsInTitleBar = group.readEntry("TabsInTitleBar", true);
     m_showBookmarksBar = group.readEntry("ShowBookmarksBar", true);
     refreshDefaultBrowser();
+}
+
+QString AppSettings::versionText() const
+{
+    const int build = ARMBROWSER_BUILD_NUMBER;
+    if (build > 0)
+        return i18nc("@info %1 version %2 build number", "%1 (сборка %2)", QStringLiteral(ARMBROWSER_VERSION), build);
+    return QStringLiteral(ARMBROWSER_VERSION);
+}
+
+QString AppSettings::engineVersionText() const
+{
+    // Версия пакета движка (с ревизией сборки) — из базы dpkg; если её нет,
+    // хотя бы версия самой библиотеки.
+    QFile status(QStringLiteral("/var/lib/dpkg/status"));
+    if (status.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        bool inPackage = false;
+        while (!status.atEnd()) {
+            const QByteArray line = status.readLine().trimmed();
+            if (line.startsWith("Package: "))
+                inPackage = line == "Package: armbrowser-wpewebkit";
+            else if (inPackage && line.startsWith("Version: "))
+                return QStringLiteral("WPE WebKit ") + QString::fromLatin1(line.mid(9));
+        }
+    }
+    return QStringLiteral("WPE WebKit %1.%2.%3").arg(webkit_get_major_version()).arg(webkit_get_minor_version()).arg(webkit_get_micro_version());
 }
 
 static const QLatin1String kDesktopFile("org.armbrowser.ArmBrowser.desktop");

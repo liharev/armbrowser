@@ -215,6 +215,7 @@ QQC2.ToolBar {
 
             QQC2.Menu {
                 id: appMenu
+                onAboutToShow: zoomSpin.sync()
                 QQC2.MenuItem {
                     icon.name: "tab-new"
                     text: i18nc("@action:inmenu", "Новая вкладка")
@@ -334,23 +335,46 @@ QQC2.ToolBar {
                     onTriggered: bar.appWindow.showLibrary(1)
                 }
                 QQC2.MenuSeparator {}
+                // Масштаб — в единицах KDE: исходный равен масштабу экрана в
+                // «Параметрах системы» (например, 125 %).
                 QQC2.MenuItem {
-                    icon.name: "zoom-in"
-                    text: i18nc("@action:inmenu", "Увеличить")
-                    enabled: bar.view !== null
-                    onTriggered: bar.view.zoomFactor += 0.1
+                    action: bar.appWindow.zoomInAction
                 }
                 QQC2.MenuItem {
-                    icon.name: "zoom-out"
-                    text: i18nc("@action:inmenu", "Уменьшить")
-                    enabled: bar.view !== null
-                    onTriggered: bar.view.zoomFactor -= 0.1
+                    action: bar.appWindow.zoomOutAction
+                }
+                // Текущий масштаб: ввод с клавиатуры или стрелками.
+                RowLayout {
+                    width: ListView.view ? ListView.view.width : implicitWidth
+                    spacing: Kirigami.Units.smallSpacing
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Kirigami.Units.largeSpacing + Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing
+                        text: i18nc("@label:spinbox", "Текущий масштаб")
+                    }
+                    QQC2.SpinBox {
+                        id: zoomSpin
+                        Layout.rightMargin: Kirigami.Units.smallSpacing
+                        enabled: bar.view !== null
+                        editable: true
+                        from: 50
+                        to: 500
+                        stepSize: 10
+                        textFromValue: (v, locale) => i18nc("@item:valuesuffix %1 is percent", "%1 %", v)
+                        valueFromText: (text, locale) => parseInt(text)
+                        function sync() {
+                            value = bar.appWindow.zoomPercent(bar.view);
+                        }
+                        onValueModified: bar.appWindow.setZoomPercent(bar.view, value)
+                        Connections {
+                            target: bar.view
+                            ignoreUnknownSignals: true
+                            function onZoomFactorChanged() { zoomSpin.sync(); }
+                        }
+                    }
                 }
                 QQC2.MenuItem {
-                    icon.name: "zoom-original"
-                    text: i18nc("@action:inmenu %1 is zoom percent", "Исходный масштаб (%1 %)", bar.view ? Math.round(bar.view.zoomFactor * 100) : 100)
-                    enabled: bar.view !== null && Math.abs(bar.view.zoomFactor - 1) > 0.01
-                    onTriggered: bar.view.zoomFactor = 1.0
+                    action: bar.appWindow.zoomResetAction
                 }
                 QQC2.MenuSeparator {}
                 QQC2.MenuItem {

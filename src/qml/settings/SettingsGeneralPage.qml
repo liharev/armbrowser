@@ -87,4 +87,19 @@ FormCard.FormCardPage {
             onClicked: AppSettings.makeDefaultBrowser()
         }
     }
+
+    FormCard.FormHeader {
+        title: i18nc("@title:group", "О программе")
+    }
+    FormCard.FormCard {
+        FormCard.FormTextDelegate {
+            text: i18nc("@label", "Версия ARM Browser")
+            description: AppSettings.versionText
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormTextDelegate {
+            text: i18nc("@label", "Движок")
+            description: AppSettings.engineVersionText
+        }
+    }
 }

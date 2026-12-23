@@ -138,6 +138,9 @@ class ArmWebView : public QQuickItem, public ArmViewHost, public ArmToplevelClie
     Q_PROPERTY(bool capturingMedia READ isCapturingMedia NOTIFY capturingMediaChanged)
 
 public:
+    // Вкладка по веб-виду WebKit (для загрузок) и уведомление о загрузке.
+    static ArmWebView* fromWebView(WebKitWebView*);
+    void downloadStarted();
     explicit ArmWebView(QQuickItem* parent = nullptr);
     ~ArmWebView() override;
 
@@ -198,6 +201,8 @@ Q_SIGNALS:
     // Новое окно готово к показу (WebKit::ready-to-show).
     void readyToShow();
     void closeRequested();
+    // Первая же загрузка вкладки оказалась скачиванием файла.
+    void downloadOnlyTab();
     void fullscreenRequested(bool fullscreen);
     void scriptDialogRequested(ScriptDialogRequest* request);
     void fileChooserRequested(FileChooserRequest* request);
@@ -288,6 +293,7 @@ private:
     QPointF m_lastPressPos { -1, -1 };
     bool m_active = true;
     bool m_pageFocused = false;
+    bool m_pageShown = false;
     bool m_componentComplete = false;
     bool m_renderingInitialized = false;
     bool m_sceneGraphReady = false;

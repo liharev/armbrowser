@@ -304,9 +304,54 @@ Kirigami.AbstractApplicationWindow {
     Shortcut { sequences: [StandardKey.Forward]; onActivated: tabModel.currentView && tabModel.currentView.goForward() }
     Shortcut { sequences: [StandardKey.NextChild, "Ctrl+PgDown"]; onActivated: tabModel.currentIndex = (tabModel.currentIndex + 1) % tabModel.count }
     Shortcut { sequences: [StandardKey.PreviousChild, "Ctrl+PgUp"]; onActivated: tabModel.currentIndex = (tabModel.currentIndex - 1 + tabModel.count) % tabModel.count }
-    Shortcut { sequences: [StandardKey.ZoomIn, "Ctrl+="]; onActivated: tabModel.currentView && (tabModel.currentView.zoomFactor += 0.1) }
-    Shortcut { sequences: [StandardKey.ZoomOut]; onActivated: tabModel.currentView && (tabModel.currentView.zoomFactor -= 0.1) }
-    Shortcut { sequence: "Ctrl+0"; onActivated: tabModel.currentView && (tabModel.currentView.zoomFactor = 1.0) }
+    // Масштаб страницы — в единицах KDE: 100 % страницы выглядят как масштаб
+    // экрана в «Параметрах системы» (125 %), его и показываем исходным.
+    readonly property real screenScale: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
+    readonly property int screenScalePercent: Math.round(screenScale * 100)
+    function zoomPercent(view) {
+        return view ? Math.round(view.zoomFactor * screenScale * 100) : screenScalePercent;
+    }
+    function setZoomPercent(view, percent) {
+        if (view)
+            view.zoomFactor = Math.max(50, Math.min(500, percent)) / 100 / screenScale;
+    }
+    // Шаг — 10 % в тех же единицах, с округлением до десятков.
+    function zoomStep(direction) {
+        const view = tabModel.currentView;
+        if (!view)
+            return;
+        const p = zoomPercent(view);
+        setZoomPercent(view, direction > 0 ? Math.floor(p / 10) * 10 + 10 : Math.ceil(p / 10) * 10 - 10);
+    }
+    QQC2.Action {
+        id: zoomInActionItem
+        icon.name: "zoom-in"
+        text: i18nc("@action:inmenu", "Увеличить")
+        shortcut: StandardKey.ZoomIn
+        enabled: tabModel.currentView !== null
+        onTriggered: root.zoomStep(1)
+    }
+    QQC2.Action {
+        id: zoomOutActionItem
+        icon.name: "zoom-out"
+        text: i18nc("@action:inmenu", "Уменьшить")
+        shortcut: StandardKey.ZoomOut
+        enabled: tabModel.currentView !== null
+        onTriggered: root.zoomStep(-1)
+    }
+    QQC2.Action {
+        id: zoomResetActionItem
+        icon.name: "zoom-original"
+        text: i18nc("@action:inmenu %1 is the screen scale in KDE settings", "Исходный масштаб (%1 %)", root.screenScalePercent)
+        shortcut: "Ctrl+0"
+        enabled: tabModel.currentView !== null && Math.abs(tabModel.currentView.zoomFactor - 1) > 0.001
+        onTriggered: tabModel.currentView.zoomFactor = 1.0
+    }
+    property alias zoomInAction: zoomInActionItem
+    property alias zoomOutAction: zoomOutActionItem
+    property alias zoomResetAction: zoomResetActionItem
+    // На многих раскладках «+» набирается как Ctrl+=.
+    Shortcut { sequence: "Ctrl+="; onActivated: root.zoomStep(1) }
     Shortcut { sequences: [StandardKey.FullScreen, "F11"]; onActivated: root.toggleFullscreen() }
     Shortcut {
         sequence: "Escape"

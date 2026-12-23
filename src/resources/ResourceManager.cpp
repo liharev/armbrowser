@@ -304,6 +304,8 @@ void ResourceManager::setGroupFrozen(Group& group, bool frozen)
         ok = ::kill(group.pid, frozen ? SIGSTOP : SIGCONT) == 0; // резервный режим
     if (ok)
         group.frozen = frozen;
+    if (qEnvironmentVariableIntValue("ARMBROWSER_DEBUG_LAYOUT") == 1)
+        qInfo("ARMZOOM %s %s (pid %d)%s", frozen ? "freeze" : "thaw", qPrintable(group.name), int(group.pid), ok ? "" : " failed");
     if (ok && frozen)
         reclaimFrozen(group);
 }

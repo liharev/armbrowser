@@ -38,7 +38,7 @@ diff -ruN a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoor
 +{
 +    if (!m_isPaintingSuspended)
 +        return;
-+    WebProcess::singleton().releaseMemory([] { });
++    releaseMemory(WTF::Critical::Yes); // armbrowser: graphics only, not WebCore caches
  }
  
  void DrawingAreaCoordinatedGraphics::resumePainting()
