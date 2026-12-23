@@ -15,7 +15,8 @@
 
 Производительность:
 - Браузер и движок (2.54.5-13) собираются под процессор RK3588:
-  `-mcpu=cortex-a76.cortex-a55` (C/C++), `target-cpu=cortex-a76` (Rust).
+  `-march=armv8.2-a+dotprod+fp16+rcpc -mtune=cortex-a76` (C/C++, общий
+  набор команд ядер A76 и A55), `target-cpu=cortex-a76` (Rust).
   Пакеты работают только на ARM64 с набором команд ARMv8.2 и новее.
 
 ## 0.4.0

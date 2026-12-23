@@ -112,8 +112,8 @@ configure_and_build() {
     cmake -S "wpewebkit-${WPE_VERSION}" -B build -G Ninja \
         -DPORT=WPE \
         -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_C_FLAGS_RELEASE="-O2 -mcpu=${TARGET_CPU} -DNDEBUG -g0" \
-        -DCMAKE_CXX_FLAGS_RELEASE="-O2 -mcpu=${TARGET_CPU} -DNDEBUG -g0" \
+        -DCMAKE_C_FLAGS_RELEASE="-O2 ${TARGET_CPU_FLAGS} -DNDEBUG -g0" \
+        -DCMAKE_CXX_FLAGS_RELEASE="-O2 ${TARGET_CPU_FLAGS} -DNDEBUG -g0" \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
         -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \

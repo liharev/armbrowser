@@ -72,7 +72,8 @@ jobs:
       - name: Сборка
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr \
-            -DCMAKE_C_FLAGS="-mcpu=cortex-a76.cortex-a55" -DCMAKE_CXX_FLAGS="-mcpu=cortex-a76.cortex-a55"
+            -DCMAKE_C_FLAGS="-march=armv8.2-a+dotprod+fp16+rcpc -mtune=cortex-a76" \
+            -DCMAKE_CXX_FLAGS="-march=armv8.2-a+dotprod+fp16+rcpc -mtune=cortex-a76"
           cmake --build build -- -k 0
 
       - name: Проверка QML
