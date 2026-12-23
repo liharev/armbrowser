@@ -95,6 +95,8 @@ build_rice() {
 }
 
 configure_and_build() {
+    # Rust-часть (librice) — под тот же процессор.
+    export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=${RUST_TARGET_CPU}"
     build_rice
     log "Конфигурация"
     cd "$WORK"
@@ -110,8 +112,8 @@ configure_and_build() {
     cmake -S "wpewebkit-${WPE_VERSION}" -B build -G Ninja \
         -DPORT=WPE \
         -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -g0" \
-        -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -g0" \
+        -DCMAKE_C_FLAGS_RELEASE="-O2 -mcpu=${TARGET_CPU} -DNDEBUG -g0" \
+        -DCMAKE_CXX_FLAGS_RELEASE="-O2 -mcpu=${TARGET_CPU} -DNDEBUG -g0" \
         -DCMAKE_C_COMPILER_LAUNCHER=ccache \
         -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
         -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
