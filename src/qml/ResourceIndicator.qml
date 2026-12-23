@@ -123,11 +123,47 @@ QQC2.ToolButton {
               + (Resources.systemMemoryLow ? "\n" + i18nc("@info:tooltip", "В системе мало свободной памяти: фоновые вкладки заморожены.") : "")
     }
 
+    // Вкладки для панели: ListModel, обновляемый на месте по uid вкладки.
+    // Раньше список получал новый массив раз в секунду, ListView пересоздавал
+    // строки и сам возвращался в начало.
+    ListModel {
+        id: tabsModel
+    }
+    function syncTabs() {
+        const stats = Resources.tabStats;
+        for (let i = 0; i < stats.length; ++i) {
+            const s = stats[i];
+            const row = {
+                uid: s.uid, tabIndex: s.index, title: s.title || "", memory: Number(s.memory) || 0,
+                cpu: Number(s.cpu) || 0, frozen: !!s.frozen, unloaded: !!s.unloaded,
+                current: !!s.current, playingAudio: !!s.playingAudio,
+            };
+            let j = i;
+            while (j < tabsModel.count && tabsModel.get(j).uid !== s.uid)
+                ++j;
+            if (j === tabsModel.count)
+                tabsModel.insert(i, row);
+            else {
+                if (j !== i)
+                    tabsModel.move(j, i, 1);
+                tabsModel.set(i, row);
+            }
+        }
+        if (tabsModel.count > stats.length)
+            tabsModel.remove(stats.length, tabsModel.count - stats.length);
+    }
+    Connections {
+        target: Resources
+        enabled: details.visible
+        function onStatsChanged() { indicator.syncTabs(); }
+    }
+
     QQC2.Popup {
         id: details
+        onAboutToShow: indicator.syncTabs()
         y: indicator.height
         x: indicator.width - width
-        width: Kirigami.Units.gridUnit * 24
+        width: Kirigami.Units.gridUnit * 26
         padding: Kirigami.Units.largeSpacing
         closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutsideParent
 
@@ -146,135 +182,167 @@ QQC2.ToolButton {
                 text: i18nc("@info", "Ограничения системы недоступны (%1). Браузер всё равно следит за бюджетом и замораживает фоновые вкладки, но не может ограничить их процессор.", Resources.cgroupsError)
             }
 
-            // Обычная сетка, а не Kirigami.FormLayout: тот при длинном
-            // значении сам переходит в «узкий» режим (подписи над
-            // значениями, со сдвигом), и панель периодически перекашивало.
-            GridLayout {
+            // Два вида: текстом и наглядной схемой, с одинаковыми действиями.
+            QQC2.TabBar {
+                id: viewBar
                 Layout.fillWidth: true
-                columns: 2
-                columnSpacing: Kirigami.Units.largeSpacing
-                rowSpacing: Kirigami.Units.smallSpacing
-
-                InfoCaption { text: i18nc("@label", "Память:") }
-                InfoValue { text: i18nc("@info %1 used %2 cap", "%1 из %2", indicator.formatBytes(Resources.memoryUsed), indicator.formatBytes(Resources.memoryCap)) }
-
-                InfoCaption { sub: true; text: i18nc("@label", "страницы:") }
-                InfoValue { sub: true; text: indicator.formatBytes(Resources.pagesMemory) }
-
-                InfoCaption { sub: true; text: i18nc("@label", "интерфейс и сеть:") }
-                InfoValue { sub: true; text: indicator.formatBytes(Resources.uiMemory) }
-
-                InfoCaption { sub: true; text: i18nc("@label", "из них видеопамять:") }
-                InfoValue { sub: true; text: indicator.formatBytes(Resources.gpuMemory) }
-
-                InfoCaption { text: i18nc("@label", "Свободно в системе:") }
-                InfoValue {
-                    text: Resources.systemMemoryLow
-                          ? i18nc("@info %1 size", "%1 — мало, фоновые вкладки заморожены", indicator.formatBytes(Resources.systemAvailable))
-                          : indicator.formatBytes(Resources.systemAvailable)
-                    color: Resources.systemMemoryLow ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.textColor
+                QQC2.TabButton {
+                    icon.name: "view-list-text"
+                    text: i18nc("@title:tab", "Список")
                 }
-
-                InfoCaption { text: i18nc("@label", "Процессор:") }
-                InfoValue { text: i18nc("@info", "%1 из %2 ядер", indicator.formatCores(Resources.cpuCoresUsed), Resources.cpuCores) }
-
-                InfoCaption { text: i18nc("@label", "Загрузка GPU:") }
-                InfoValue {
-                    text: Resources.gpuLoad < 0 ? i18nc("@info", "н/д")
-                        : Resources.gpuLoadIsBrowserOnly ? i18nc("@info", "%1 % (браузер)", Resources.gpuLoad)
-                        : i18nc("@info", "%1 % (вся система)", Resources.gpuLoad)
-                }
-
-                InfoCaption { text: i18nc("@label", "Ожидание ресурсов:") }
-                InfoValue {
-                    text: i18nc("@info %1 memory %2 cpu", "память %1 %, процессор %2 %",
-                                Math.round(Resources.memoryPressure), Math.round(Resources.cpuPressure))
+                QQC2.TabButton {
+                    icon.name: "office-chart-bar"
+                    text: i18nc("@title:tab", "Схема")
                 }
             }
 
-            Kirigami.Separator {
+            StackLayout {
                 Layout.fillWidth: true
-            }
+                currentIndex: viewBar.currentIndex
 
-            Kirigami.Heading {
-                level: 5
-                text: i18nc("@title", "Вкладки")
-            }
+                // --- Список ---
+                ColumnLayout {
+                    spacing: Kirigami.Units.mediumSpacing
 
-            ListView {
-                id: tabList
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(contentHeight, Kirigami.Units.gridUnit * 12)
-                clip: true
-                // Список обновляется раз в секунду: только пока он открыт.
-                model: details.visible ? Resources.tabStats : []
-                QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+                    // Обычная сетка, а не Kirigami.FormLayout: тот при длинном
+                    // значении сам переходит в «узкий» режим (подписи над
+                    // значениями, со сдвигом), и панель периодически перекашивало.
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: Kirigami.Units.largeSpacing
+                        rowSpacing: Kirigami.Units.smallSpacing
 
-                delegate: QQC2.ItemDelegate {
-                    id: row
-                    required property var modelData
-                    width: ListView.view ? ListView.view.width : 0
-                    // Свои копии форматирования: делегаты пересоздаются каждую
-                    // секунду, и при удалении ссылки наружу уже не работают.
-                    function fmtBytes(b) {
-                        return Qt.locale().formattedDataSize(Math.max(0, Math.round(Number(b) || 0)), 1, Locale.DataSizeTraditionalFormat);
-                    }
-                    function fmtCores(c) {
-                        return Number(c || 0).toLocaleString(Qt.locale(), "f", 1);
-                    }
-                    onClicked: indicator.tabs.currentIndex = modelData.index
+                        InfoCaption { text: i18nc("@label", "Память:") }
+                        InfoValue { text: i18nc("@info %1 used %2 cap", "%1 из %2", indicator.formatBytes(Resources.memoryUsed), indicator.formatBytes(Resources.memoryCap)) }
 
-                    contentItem: RowLayout {
-                        spacing: Kirigami.Units.smallSpacing
+                        InfoCaption { sub: true; text: i18nc("@label", "страницы:") }
+                        InfoValue { sub: true; text: indicator.formatBytes(Resources.pagesMemory) }
 
-                        Kirigami.Icon {
-                            Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                            Layout.preferredHeight: Kirigami.Units.iconSizes.small
-                            source: row.modelData.unloaded ? "media-eject"
-                                  : row.modelData.frozen ? "media-playback-pause"
-                                  : row.modelData.playingAudio ? "audio-volume-high"
-                                  : "internet-web-browser"
+                        InfoCaption { sub: true; text: i18nc("@label", "интерфейс и сеть:") }
+                        InfoValue { sub: true; text: indicator.formatBytes(Resources.uiMemory) }
+
+                        InfoCaption { sub: true; text: i18nc("@label", "из них видеопамять:") }
+                        InfoValue { sub: true; text: indicator.formatBytes(Resources.gpuMemory) }
+
+                        InfoCaption { text: i18nc("@label", "Свободно в системе:") }
+                        InfoValue {
+                            text: Resources.systemMemoryLow
+                                  ? i18nc("@info %1 size", "%1 — мало, фоновые вкладки заморожены", indicator.formatBytes(Resources.systemAvailable))
+                                  : indicator.formatBytes(Resources.systemAvailable)
+                            color: Resources.systemMemoryLow ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.textColor
                         }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 0
-                            QQC2.Label {
-                                Layout.fillWidth: true
-                                text: row.modelData.title
-                                elide: Text.ElideRight
-                                font.bold: row.modelData.current
+
+                        InfoCaption { text: i18nc("@label", "Процессор:") }
+                        InfoValue { text: i18nc("@info", "%1 из %2 ядер", indicator.formatCores(Resources.cpuCoresUsed), Resources.cpuCores) }
+
+                        InfoCaption { text: i18nc("@label", "Загрузка GPU:") }
+                        InfoValue {
+                            text: Resources.gpuLoad < 0 ? i18nc("@info", "н/д")
+                                : Resources.gpuLoadIsBrowserOnly ? i18nc("@info", "%1 % (браузер)", Resources.gpuLoad)
+                                : i18nc("@info", "%1 % (вся система)", Resources.gpuLoad)
+                        }
+
+                        InfoCaption { text: i18nc("@label", "Ожидание ресурсов:") }
+                        InfoValue {
+                            text: i18nc("@info %1 memory %2 cpu", "память %1 %, процессор %2 %",
+                                        Math.round(Resources.memoryPressure), Math.round(Resources.cpuPressure))
+                        }
+                    }
+
+                    Kirigami.Separator {
+                        Layout.fillWidth: true
+                    }
+
+                    Kirigami.Heading {
+                        level: 5
+                        text: i18nc("@title", "Вкладки")
+                    }
+
+                    ListView {
+                        id: tabList
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(contentHeight, Kirigami.Units.gridUnit * 12)
+                        clip: true
+                        // Модель обновляется на месте (syncTabs), поэтому прокрутка
+                        // остаётся там, где её оставили, пока панель открыта.
+                        model: tabsModel
+                        QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+
+                        delegate: QQC2.ItemDelegate {
+                            id: row
+                            required property var model
+                            readonly property var modelData: model
+                            width: ListView.view ? ListView.view.width : 0
+                            // Свои копии форматирования: делегаты пересоздаются каждую
+                            // секунду, и при удалении ссылки наружу уже не работают.
+                            function fmtBytes(b) {
+                                return Qt.locale().formattedDataSize(Math.max(0, Math.round(Number(b) || 0)), 1, Locale.DataSizeTraditionalFormat);
                             }
-                            QQC2.Label {
-                                Layout.fillWidth: true
-                                font: Kirigami.Theme.smallFont
-                                opacity: 0.7
-                                text: row.modelData.unloaded ? i18nc("@info:status", "Выгружена")
-                                    : row.modelData.frozen ? i18nc("@info:status %1 memory", "Заморожена · %1", row.fmtBytes(row.modelData.memory))
-                                    : row.modelData.memory > 0 ? i18nc("@info:status %1 memory %2 cores", "%1 · %2 ядра", row.fmtBytes(row.modelData.memory), row.fmtCores(row.modelData.cpu))
-                                    : i18nc("@info:status", "Работает")
+                            function fmtCores(c) {
+                                return Number(c || 0).toLocaleString(Qt.locale(), "f", 1);
+                            }
+                            onClicked: indicator.tabs.currentIndex = modelData.tabIndex
+
+                            contentItem: RowLayout {
+                                spacing: Kirigami.Units.smallSpacing
+
+                                Kirigami.Icon {
+                                    Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                                    Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                                    source: row.modelData.unloaded ? "media-eject"
+                                          : row.modelData.frozen ? "media-playback-pause"
+                                          : row.modelData.playingAudio ? "audio-volume-high"
+                                          : "internet-web-browser"
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 0
+                                    QQC2.Label {
+                                        Layout.fillWidth: true
+                                        text: row.modelData.title
+                                        elide: Text.ElideRight
+                                        font.bold: row.modelData.current
+                                    }
+                                    QQC2.Label {
+                                        Layout.fillWidth: true
+                                        font: Kirigami.Theme.smallFont
+                                        opacity: 0.7
+                                        text: row.modelData.unloaded ? i18nc("@info:status", "Выгружена")
+                                            : row.modelData.frozen ? i18nc("@info:status %1 memory", "Заморожена · %1", row.fmtBytes(row.modelData.memory))
+                                            : row.modelData.memory > 0 ? i18nc("@info:status %1 memory %2 cores", "%1 · %2 ядра", row.fmtBytes(row.modelData.memory), row.fmtCores(row.modelData.cpu))
+                                            : i18nc("@info:status", "Работает")
+                                    }
+                                }
+                                QQC2.ToolButton {
+                                    icon.name: "media-playback-pause"
+                                    text: i18nc("@action:button", "Заморозить")
+                                    display: QQC2.AbstractButton.IconOnly
+                                    visible: !row.modelData.current && !row.modelData.unloaded && !row.modelData.frozen
+                                    onClicked: Resources.freezeTab(row.modelData.tabIndex)
+                                    QQC2.ToolTip.text: text
+                                    QQC2.ToolTip.visible: hovered
+                                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                                }
+                                QQC2.ToolButton {
+                                    icon.name: "media-eject"
+                                    text: i18nc("@action:button", "Выгрузить")
+                                    display: QQC2.AbstractButton.IconOnly
+                                    visible: !row.modelData.current && !row.modelData.unloaded
+                                    onClicked: Resources.unloadTab(row.modelData.tabIndex)
+                                    QQC2.ToolTip.text: text
+                                    QQC2.ToolTip.visible: hovered
+                                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                                }
                             }
                         }
-                        QQC2.ToolButton {
-                            icon.name: "media-playback-pause"
-                            text: i18nc("@action:button", "Заморозить")
-                            display: QQC2.AbstractButton.IconOnly
-                            visible: !row.modelData.current && !row.modelData.unloaded && !row.modelData.frozen
-                            onClicked: Resources.freezeTab(row.modelData.index)
-                            QQC2.ToolTip.text: text
-                            QQC2.ToolTip.visible: hovered
-                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                        }
-                        QQC2.ToolButton {
-                            icon.name: "media-eject"
-                            text: i18nc("@action:button", "Выгрузить")
-                            display: QQC2.AbstractButton.IconOnly
-                            visible: !row.modelData.current && !row.modelData.unloaded
-                            onClicked: Resources.unloadTab(row.modelData.index)
-                            QQC2.ToolTip.text: text
-                            QQC2.ToolTip.visible: hovered
-                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                        }
                     }
+                }
+
+                // --- Схема ---
+                ResourceChart {
+                    indicator: indicator
+                    tabsModel: tabsModel
                 }
             }
 

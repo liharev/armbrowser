@@ -37,7 +37,7 @@ Version: ${PKG_VERSION}
 Architecture: arm64
 Maintainer: armbrowser
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: ${depends}, armbrowser-wpewebkit (>= ${WPE_VERSION}-${PKG_REVISION}), qml6-module-org-kde-kirigami, qml6-module-org-kde-kirigamiaddons-settings, qml6-module-org-kde-kirigamiaddons-formcard, qml6-module-qtquick-dialogs
+Depends: ${depends}, armbrowser-wpewebkit (>= ${WPE_VERSION}-${PKG_REVISION}), qml6-module-org-kde-kirigami, qml6-module-org-kde-kirigamiaddons-settings, qml6-module-org-kde-kirigamiaddons-formcard, qml6-module-org-kde-iconthemes, qml6-module-qtquick-dialogs, fonts-noto-color-emoji
 Recommends: qml6-module-org-kde-desktop, qml6-module-qtquick-layouts, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript
 Section: web
 Priority: optional

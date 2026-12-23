@@ -216,6 +216,24 @@ WebKitWebView* WebEngine::createWebView()
     // скомпилированный фильтр общий и памяти на вкладку почти не занимает.
     auto userContent = GRef<WebKitUserContentManager>::adopt(webkit_user_content_manager_new());
     AdBlocker::instance()->registerContentManager(userContent.get());
+    // Telegram Web по строке браузера решает, рисовать ли эмодзи своими
+    // картинками: при «OS X» он полагается на системный шрифт Apple Color
+    // Emoji, которого в Linux нет, и эмодзи выходят чёрно-белыми или
+    // пустыми квадратами. Скриптам Telegram показываем Linux — эмодзи как в
+    // других браузерах, а сочетания клавиш — с Ctrl, а не с Cmd. Заголовок
+    // User-Agent в запросах не меняется.
+    {
+        static const char kTelegramUa[] = R"JS((function () {
+  const ua = navigator.userAgent.replace(/\(Macintosh; Intel Mac OS X [^)]*\)/, '(X11; Linux x86_64)');
+  Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => ua, configurable: true });
+  Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'Linux x86_64', configurable: true });
+})();)JS";
+        static const char* const kTelegramSites[] = { "https://web.telegram.org/*", nullptr };
+        WebKitUserScript* script = webkit_user_script_new(kTelegramUa, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kTelegramSites, nullptr);
+        webkit_user_content_manager_add_script(userContent.get(), script);
+        webkit_user_script_unref(script);
+    }
     // Отладка вёрстки (ARMBROWSER_DEBUG_LAYOUT=1 вместе с
     // ARMBROWSER_DEBUG_CONSOLE=1): размеры области просмотра каждой
     // страницы и фрейма — в журнал. Только адрес сайта и путь, без

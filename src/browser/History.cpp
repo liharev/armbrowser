@@ -59,6 +59,10 @@ QVariant UrlListModel::data(const QModelIndex& index, int role) const
         return e.lastVisit;
     case VisitCountRole:
         return e.visitCount;
+    case IconRole:
+        return e.icon;
+    case CustomTitleRole:
+        return e.title;
     }
     return {};
 }
@@ -70,6 +74,8 @@ QHash<int, QByteArray> UrlListModel::roleNames() const
         { TitleRole, "title" },
         { LastVisitRole, "lastVisit" },
         { VisitCountRole, "visitCount" },
+        { IconRole, "customIcon" },
+        { CustomTitleRole, "customTitle" },
     };
 }
 
@@ -164,6 +170,7 @@ void UrlListModel::load()
         e.title = o.value(QStringLiteral("title")).toString();
         e.lastVisit = QDateTime::fromSecsSinceEpoch(qint64(o.value(QStringLiteral("time")).toDouble()), QTimeZone::UTC);
         e.visitCount = o.value(QStringLiteral("visits")).toInt();
+        e.icon = o.value(QStringLiteral("icon")).toString();
         if (e.url.isValid())
             m_entries.append(e);
     }
@@ -174,12 +181,15 @@ void UrlListModel::save()
 {
     QJsonArray array;
     for (const Entry& e : std::as_const(m_entries)) {
-        array.append(QJsonObject {
+        QJsonObject o {
             { QStringLiteral("url"), e.url.toString() },
             { QStringLiteral("title"), e.title },
             { QStringLiteral("time"), double(e.lastVisit.toSecsSinceEpoch()) },
             { QStringLiteral("visits"), e.visitCount },
-        });
+        };
+        if (!e.icon.isEmpty())
+            o.insert(QStringLiteral("icon"), e.icon);
+        array.append(o);
     }
     QSaveFile file(m_path);
     if (file.open(QIODevice::WriteOnly)) {
@@ -309,7 +319,22 @@ void Bookmarks::toggle(const QUrl& url, const QString& title)
     // Новые закладки — в конец, как добавляли.
     const int row = int(m_entries.size());
     beginInsertRows(QModelIndex(), row, row);
-    m_entries.append({ url, title, QDateTime::currentDateTimeUtc(), 0 });
+    m_entries.append({ url, title, QDateTime::currentDateTimeUtc(), 0, {} });
     endInsertRows();
+    scheduleSave();
+}
+
+void Bookmarks::update(int index, const QString& title, const QUrl& url, const QString& icon)
+{
+    if (index < 0 || index >= m_entries.size() || !url.isValid() || url.isEmpty())
+        return;
+    Entry& e = m_entries[index];
+    e.title = title.trimmed();
+    e.url = url;
+    e.icon = icon;
+    ++m_revision;
+    const QModelIndex i = this->index(index);
+    Q_EMIT dataChanged(i, i);
+    Q_EMIT countChanged(); // revision: пересчёт isBookmarked() и панели
     scheduleSave();
 }

@@ -19,13 +19,16 @@ class UrlListModel : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 
 public:
-    enum Role { UrlRole = Qt::UserRole + 1, TitleRole, LastVisitRole, VisitCountRole };
+    enum Role { UrlRole = Qt::UserRole + 1, TitleRole, LastVisitRole, VisitCountRole, IconRole, CustomTitleRole };
 
     struct Entry {
         QUrl url;
         QString title;
         QDateTime lastVisit;
         int visitCount = 0;
+        // Свой значок закладки: имя значка темы или путь к файлу; пусто —
+        // значок сайта.
+        QString icon;
     };
 
     int rowCount(const QModelIndex& parent = QModelIndex()) const override;
@@ -89,6 +92,8 @@ public:
     int revision() const { return m_revision; }
     Q_INVOKABLE bool isBookmarked(const QUrl& url) const;
     Q_INVOKABLE void toggle(const QUrl& url, const QString& title);
+    // Изменить закладку: название, адрес и значок ("" — значок сайта).
+    Q_INVOKABLE void update(int index, const QString& title, const QUrl& url, const QString& icon);
 
 private:
     explicit Bookmarks(QObject* parent = nullptr);

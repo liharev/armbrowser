@@ -14,6 +14,7 @@ qt_add_qml_module(armbrowser
         qml/TabPage.qml
         qml/ScriptDialog.qml
         qml/ResourceIndicator.qml
+        qml/ResourceChart.qml
         qml/AdmissionMessage.qml
         qml/PageContextMenu.qml
         qml/DownloadsButton.qml
@@ -24,6 +25,7 @@ qt_add_qml_module(armbrowser
         qml/settings/SettingsSitesPage.qml
         qml/LibraryDialog.qml
         qml/BookmarksBar.qml
+        qml/BookmarkEditDialog.qml
         qml/WindowControls.qml
         qml/WindowResizeEdges.qml
     SOURCES
