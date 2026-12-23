@@ -171,6 +171,7 @@ private:
     int m_tickCount = 0;
 
     QHash<int, Group> m_groups;     // pid -> группа
+    QSet<int> m_manualFrozen;       // uid вкладок, замороженных вручную
     QHash<int, int> m_uidToPid;     // вкладка -> pid процесса
     QHash<int, TabSession> m_sessions;
     QHash<QString, quint64> m_pageCost; // хост -> типичное потребление

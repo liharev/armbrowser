@@ -661,8 +661,19 @@ void ResourceManager::applyPolicy()
     QList<int> unloadIndexes;
     for (int i = 0; i < m_tabs->rowCount(); ++i) {
         const auto& tab = m_tabs->tab(i);
-        if (i == current || tab.unloaded)
+        if (i == current) {
+            // Открытую вкладку пользователь «разморозил» сам.
+            m_manualFrozen.remove(tab.uid);
             continue;
+        }
+        if (tab.unloaded)
+            continue;
+        // Заморожена кнопкой в панели индикатора — держим, пока вкладку не
+        // откроют, даже если она простояла меньше положенного.
+        if (m_manualFrozen.contains(tab.uid)) {
+            freezable.insert(tab.uid);
+            continue;
+        }
         if (keepAwake(tab, m_tabs->viewAt(i)))
             continue;
         const qint64 idleSec = tab.lastActive.secsTo(now);
@@ -760,8 +771,13 @@ void ResourceManager::freezeTab(int index)
         // одна из них не активна.
         const int current = m_tabs->currentIndex();
         const int currentUid = current >= 0 ? m_tabs->tab(current).uid : -1;
-        if (!g->uids.contains(currentUid))
+        if (!g->uids.contains(currentUid)) {
+            // Без отметки следующая проверка политики (раз в секунду)
+            // разморозила бы вкладку: она ещё не простояла 5 минут.
+            for (int uid : std::as_const(g->uids))
+                m_manualFrozen.insert(uid);
             setGroupFrozen(*g, true);
+        }
     }
     updateTabStats();
     Q_EMIT statsChanged();

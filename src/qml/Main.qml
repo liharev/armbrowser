@@ -116,8 +116,9 @@ Kirigami.AbstractApplicationWindow {
             Bookmarks.toggle(view.url, view.title);
     }
 
-    function showSettings() {
-        settingsView.open();
+    // module — раздел окна настроек ("performance" и т. п.).
+    function showSettings(module) {
+        settingsView.open(module || "");
     }
 
     function closeCurrentTab() {

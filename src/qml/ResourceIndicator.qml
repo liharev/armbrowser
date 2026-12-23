@@ -10,12 +10,16 @@ import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
+import QtCore
+import org.kde.kirigamiaddons.delegates as Delegates
 import org.armbrowser
 
 QQC2.ToolButton {
     id: indicator
 
     required property TabModel tabs
+    // Окно браузера: для кнопки «Настроить…» (раздел «Производительность»).
+    required property var appWindow
 
     readonly property int load: Resources.load
     readonly property int level: Resources.level
@@ -158,6 +162,16 @@ QQC2.ToolButton {
         function onStatsChanged() { indicator.syncTabs(); }
     }
 
+    // Выбранный вид панели запоминается между запусками.
+    Settings {
+        id: viewSettings
+        category: "ResourceIndicator"
+        property int view: 0 // 0 — список, 1 — схема
+    }
+
+    // Панель подробностей по HIG KDE: заголовок с переключателем вида и
+    // кнопкой «Настроить…» (настройки — в окне настроек, не здесь); сначала
+    // главное, технические подробности свёрнуты в «Подробнее».
     QQC2.Popup {
         id: details
         onAboutToShow: indicator.syncTabs()
@@ -168,13 +182,71 @@ QQC2.ToolButton {
         closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutsideParent
 
         contentItem: ColumnLayout {
-            spacing: Kirigami.Units.mediumSpacing
+            spacing: Kirigami.Units.largeSpacing
 
-            Kirigami.Heading {
-                level: 4
-                text: i18nc("@title", "Ресурсы браузера")
+            // --- Заголовок ---
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
+
+                Kirigami.Heading {
+                    Layout.fillWidth: true
+                    level: 2
+                    text: i18nc("@title", "Ресурсы браузера")
+                    elide: Text.ElideRight
+                }
+                QQC2.ToolButton {
+                    icon.name: "view-list-details"
+                    text: i18nc("@action:button view mode", "Список")
+                    display: QQC2.AbstractButton.IconOnly
+                    checkable: true
+                    checked: viewSettings.view === 0
+                    onClicked: viewSettings.view = 0
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                }
+                QQC2.ToolButton {
+                    icon.name: "office-chart-bar"
+                    text: i18nc("@action:button view mode", "Схема")
+                    display: QQC2.AbstractButton.IconOnly
+                    checkable: true
+                    checked: viewSettings.view === 1
+                    onClicked: viewSettings.view = 1
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                }
+                Kirigami.Separator {
+                    Layout.fillHeight: true
+                    Layout.topMargin: Kirigami.Units.smallSpacing
+                    Layout.bottomMargin: Kirigami.Units.smallSpacing
+                }
+                QQC2.ToolButton {
+                    icon.name: "configure"
+                    text: i18nc("@action:button", "Настроить…")
+                    display: QQC2.AbstractButton.IconOnly
+                    onClicked: {
+                        details.close();
+                        indicator.appWindow.showSettings("performance");
+                    }
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                }
             }
 
+            // --- Сообщения о состоянии: значок + текст, не только цвет ---
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                visible: Resources.level !== Resources.Normal || Resources.systemMemoryLow
+                type: Resources.level === Resources.Critical ? Kirigami.MessageType.Error : Kirigami.MessageType.Warning
+                text: Resources.level === Resources.Critical
+                      ? i18nc("@info", "Браузер почти исчерпал свой предел. Давно не открывавшиеся вкладки выгружаются.")
+                      : Resources.systemMemoryLow
+                        ? i18nc("@info %1 size", "В системе мало свободной памяти (%1): фоновые вкладки заморожены.", indicator.formatBytes(Resources.systemAvailable))
+                        : i18nc("@info", "Браузер близок к своему пределу: фоновые вкладки замораживаются быстрее.")
+            }
             Kirigami.InlineMessage {
                 Layout.fillWidth: true
                 visible: !Resources.cgroupsActive
@@ -182,31 +254,16 @@ QQC2.ToolButton {
                 text: i18nc("@info", "Ограничения системы недоступны (%1). Браузер всё равно следит за бюджетом и замораживает фоновые вкладки, но не может ограничить их процессор.", Resources.cgroupsError)
             }
 
-            // Два вида: текстом и наглядной схемой, с одинаковыми действиями.
-            QQC2.TabBar {
-                id: viewBar
-                Layout.fillWidth: true
-                QQC2.TabButton {
-                    icon.name: "view-list-text"
-                    text: i18nc("@title:tab", "Список")
-                }
-                QQC2.TabButton {
-                    icon.name: "office-chart-bar"
-                    text: i18nc("@title:tab", "Схема")
-                }
-            }
-
             StackLayout {
                 Layout.fillWidth: true
-                currentIndex: viewBar.currentIndex
+                currentIndex: viewSettings.view
 
                 // --- Список ---
                 ColumnLayout {
-                    spacing: Kirigami.Units.mediumSpacing
+                    spacing: Kirigami.Units.largeSpacing
 
                     // Обычная сетка, а не Kirigami.FormLayout: тот при длинном
-                    // значении сам переходит в «узкий» режим (подписи над
-                    // значениями, со сдвигом), и панель периодически перекашивало.
+                    // значении сам переходит в «узкий» режим и панель перекашивало.
                     GridLayout {
                         Layout.fillWidth: true
                         columns: 2
@@ -216,25 +273,36 @@ QQC2.ToolButton {
                         InfoCaption { text: i18nc("@label", "Память:") }
                         InfoValue { text: i18nc("@info %1 used %2 cap", "%1 из %2", indicator.formatBytes(Resources.memoryUsed), indicator.formatBytes(Resources.memoryCap)) }
 
-                        InfoCaption { sub: true; text: i18nc("@label", "страницы:") }
-                        InfoValue { sub: true; text: indicator.formatBytes(Resources.pagesMemory) }
-
-                        InfoCaption { sub: true; text: i18nc("@label", "интерфейс и сеть:") }
-                        InfoValue { sub: true; text: indicator.formatBytes(Resources.uiMemory) }
-
-                        InfoCaption { sub: true; text: i18nc("@label", "из них видеопамять:") }
-                        InfoValue { sub: true; text: indicator.formatBytes(Resources.gpuMemory) }
-
-                        InfoCaption { text: i18nc("@label", "Свободно в системе:") }
-                        InfoValue {
-                            text: Resources.systemMemoryLow
-                                  ? i18nc("@info %1 size", "%1 — мало, фоновые вкладки заморожены", indicator.formatBytes(Resources.systemAvailable))
-                                  : indicator.formatBytes(Resources.systemAvailable)
-                            color: Resources.systemMemoryLow ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.textColor
-                        }
-
                         InfoCaption { text: i18nc("@label", "Процессор:") }
                         InfoValue { text: i18nc("@info", "%1 из %2 ядер", indicator.formatCores(Resources.cpuCoresUsed), Resources.cpuCores) }
+
+                        InfoCaption { text: i18nc("@label", "Свободно в системе:") }
+                        InfoValue { text: indicator.formatBytes(Resources.systemAvailable) }
+                    }
+
+                    // Подробности для тех, кому нужно (HIG: просто по умолчанию).
+                    QQC2.ToolButton {
+                        id: moreButton
+                        checkable: true
+                        icon.name: checked ? "arrow-down" : "arrow-right"
+                        text: i18nc("@action:button", "Подробнее")
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Kirigami.Units.gridUnit
+                        visible: moreButton.checked
+                        columns: 2
+                        columnSpacing: Kirigami.Units.largeSpacing
+                        rowSpacing: Kirigami.Units.smallSpacing
+
+                        InfoCaption { text: i18nc("@label", "Страницы:") }
+                        InfoValue { text: indicator.formatBytes(Resources.pagesMemory) }
+
+                        InfoCaption { text: i18nc("@label", "Интерфейс и сеть:") }
+                        InfoValue { text: indicator.formatBytes(Resources.uiMemory) }
+
+                        InfoCaption { text: i18nc("@label", "Видеопамять:") }
+                        InfoValue { text: indicator.formatBytes(Resources.gpuMemory) }
 
                         InfoCaption { text: i18nc("@label", "Загрузка GPU:") }
                         InfoValue {
@@ -250,76 +318,50 @@ QQC2.ToolButton {
                         }
                     }
 
-                    Kirigami.Separator {
-                        Layout.fillWidth: true
-                    }
-
                     Kirigami.Heading {
-                        level: 5
+                        level: 3
                         text: i18nc("@title", "Вкладки")
                     }
 
                     ListView {
                         id: tabList
                         Layout.fillWidth: true
-                        Layout.preferredHeight: Math.min(contentHeight, Kirigami.Units.gridUnit * 12)
+                        Layout.preferredHeight: Math.min(contentHeight, Kirigami.Units.gridUnit * 14)
                         clip: true
-                        // Модель обновляется на месте (syncTabs), поэтому прокрутка
-                        // остаётся там, где её оставили, пока панель открыта.
+                        // Модель обновляется на месте (syncTabs): прокрутка
+                        // остаётся там, где её оставили.
                         model: tabsModel
                         QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
 
-                        delegate: QQC2.ItemDelegate {
+                        delegate: Delegates.RoundedItemDelegate {
                             id: row
                             required property var model
-                            readonly property var modelData: model
+                            required property int index
                             width: ListView.view ? ListView.view.width : 0
-                            // Свои копии форматирования: делегаты пересоздаются каждую
-                            // секунду, и при удалении ссылки наружу уже не работают.
-                            function fmtBytes(b) {
-                                return Qt.locale().formattedDataSize(Math.max(0, Math.round(Number(b) || 0)), 1, Locale.DataSizeTraditionalFormat);
-                            }
-                            function fmtCores(c) {
-                                return Number(c || 0).toLocaleString(Qt.locale(), "f", 1);
-                            }
-                            onClicked: indicator.tabs.currentIndex = modelData.tabIndex
+                            text: row.model.title
+                            icon.name: row.model.unloaded ? "media-eject"
+                                     : row.model.frozen ? "media-playback-pause"
+                                     : row.model.playingAudio ? "audio-volume-high"
+                                     : "internet-web-browser"
+                            highlighted: row.model.current
+                            onClicked: indicator.tabs.currentIndex = row.model.tabIndex
 
                             contentItem: RowLayout {
                                 spacing: Kirigami.Units.smallSpacing
-
-                                Kirigami.Icon {
-                                    Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                                    Layout.preferredHeight: Kirigami.Units.iconSizes.small
-                                    source: row.modelData.unloaded ? "media-eject"
-                                          : row.modelData.frozen ? "media-playback-pause"
-                                          : row.modelData.playingAudio ? "audio-volume-high"
-                                          : "internet-web-browser"
-                                }
-                                ColumnLayout {
+                                Delegates.SubtitleContentItem {
                                     Layout.fillWidth: true
-                                    spacing: 0
-                                    QQC2.Label {
-                                        Layout.fillWidth: true
-                                        text: row.modelData.title
-                                        elide: Text.ElideRight
-                                        font.bold: row.modelData.current
-                                    }
-                                    QQC2.Label {
-                                        Layout.fillWidth: true
-                                        font: Kirigami.Theme.smallFont
-                                        opacity: 0.7
-                                        text: row.modelData.unloaded ? i18nc("@info:status", "Выгружена")
-                                            : row.modelData.frozen ? i18nc("@info:status %1 memory", "Заморожена · %1", row.fmtBytes(row.modelData.memory))
-                                            : row.modelData.memory > 0 ? i18nc("@info:status %1 memory %2 cores", "%1 · %2 ядра", row.fmtBytes(row.modelData.memory), row.fmtCores(row.modelData.cpu))
-                                            : i18nc("@info:status", "Работает")
-                                    }
+                                    itemDelegate: row
+                                    subtitle: row.model.unloaded ? i18nc("@info:status", "Выгружена")
+                                        : row.model.frozen ? i18nc("@info:status %1 memory", "Заморожена · %1", indicator.formatBytes(row.model.memory))
+                                        : row.model.memory > 0 ? i18nc("@info:status %1 memory %2 cores", "%1 · %2 ядра", indicator.formatBytes(row.model.memory), indicator.formatCores(row.model.cpu))
+                                        : i18nc("@info:status", "Работает")
                                 }
                                 QQC2.ToolButton {
                                     icon.name: "media-playback-pause"
                                     text: i18nc("@action:button", "Заморозить")
                                     display: QQC2.AbstractButton.IconOnly
-                                    visible: !row.modelData.current && !row.modelData.unloaded && !row.modelData.frozen
-                                    onClicked: Resources.freezeTab(row.modelData.tabIndex)
+                                    visible: !row.model.current && !row.model.unloaded && !row.model.frozen
+                                    onClicked: Resources.freezeTab(row.model.tabIndex)
                                     QQC2.ToolTip.text: text
                                     QQC2.ToolTip.visible: hovered
                                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -328,13 +370,20 @@ QQC2.ToolButton {
                                     icon.name: "media-eject"
                                     text: i18nc("@action:button", "Выгрузить")
                                     display: QQC2.AbstractButton.IconOnly
-                                    visible: !row.modelData.current && !row.modelData.unloaded
-                                    onClicked: Resources.unloadTab(row.modelData.tabIndex)
+                                    visible: !row.model.current && !row.model.unloaded
+                                    onClicked: Resources.unloadTab(row.model.tabIndex)
                                     QQC2.ToolTip.text: text
                                     QQC2.ToolTip.visible: hovered
                                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                                 }
                             }
+                        }
+
+                        Kirigami.PlaceholderMessage {
+                            anchors.centerIn: parent
+                            width: parent.width - Kirigami.Units.gridUnit * 2
+                            visible: tabList.count === 0
+                            text: i18nc("@info:placeholder", "Нет открытых вкладок")
                         }
                     }
                 }
@@ -343,46 +392,6 @@ QQC2.ToolButton {
                 ResourceChart {
                     indicator: indicator
                     tabsModel: tabsModel
-                }
-            }
-
-            Kirigami.Separator {
-                Layout.fillWidth: true
-            }
-
-            GridLayout {
-                Layout.fillWidth: true
-                columns: 2
-                columnSpacing: Kirigami.Units.largeSpacing
-
-                QQC2.Label {
-                    Layout.alignment: Qt.AlignRight
-                    text: i18nc("@label:slider", "Предел памяти:")
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    QQC2.Slider {
-                        id: memorySlider
-                        Layout.fillWidth: true
-                        from: 10
-                        to: 80
-                        stepSize: 5
-                        value: Resources.memoryBudgetPercent
-                        onMoved: Resources.memoryBudgetPercent = value
-                    }
-                    QQC2.Label {
-                        text: i18nc("@info %1 percent of RAM", "%1 % ОЗУ", memorySlider.value)
-                    }
-                }
-                QQC2.Label {
-                    Layout.alignment: Qt.AlignRight
-                    text: i18nc("@label:spinbox", "Ядер процессора:")
-                }
-                QQC2.SpinBox {
-                    from: 1
-                    to: 8
-                    value: Resources.cpuCores
-                    onValueModified: Resources.cpuCores = value
                 }
             }
         }

@@ -200,6 +200,7 @@ QQC2.ToolBar {
         ResourceIndicator {
             id: resourceIndicator
             tabs: bar.tabs
+            appWindow: bar.appWindow
         }
 
         QQC2.ToolButton {

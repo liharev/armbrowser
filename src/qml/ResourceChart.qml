@@ -148,7 +148,7 @@ ColumnLayout {
     }
 
     Kirigami.Heading {
-        level: 5
+        level: 3
         text: i18nc("@title", "Память по вкладкам")
     }
 

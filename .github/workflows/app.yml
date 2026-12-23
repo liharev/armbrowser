@@ -40,7 +40,7 @@ jobs:
             libkf6config-dev libepoxy-dev libglib2.0-dev libsoup-3.0-dev dpkg-dev file \
             qml6-module-org-kde-kirigami qml6-module-qtquick-dialogs \
             qml6-module-org-kde-kirigamiaddons-settings qml6-module-org-kde-kirigamiaddons-formcard \
-            qml6-module-org-kde-iconthemes
+            qml6-module-org-kde-iconthemes qml6-module-org-kde-kirigamiaddons-delegates qml6-module-qtcore
 
       - name: Найти последний собранный движок
         id: wpe
