@@ -58,7 +58,9 @@ Rectangle {
             ColumnLayout {
                 id: content
                 anchors.centerIn: parent
-                width: Math.min(parent.width - Kirigami.Units.gridUnit * 4, Kirigami.Units.gridUnit * 32)
+                // Ширина — от всего предупреждения, а не от области прокрутки:
+                // иначе появление полосы прокрутки меняет ширину, а с ней высоту.
+                width: Math.min(warning.width - Kirigami.Units.gridUnit * 4, Kirigami.Units.gridUnit * 32)
                 spacing: Kirigami.Units.largeSpacing
 
                 Kirigami.Icon {
