@@ -1110,7 +1110,7 @@ gboolean ArmWebView::onLoadFailedWithTlsErrors(WebKitWebView* webView, const cha
     // Пустая страница с адресом сайта под предупреждением: адрес остаётся в
     // строке, «Назад» ведёт на прошлую страницу, а F5 повторяет попытку.
     webkit_web_view_load_alternate_html(webView,
-        "<!DOCTYPE html><html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body></body></html>",
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>Соединение не защищено</title></head><body></body></html>",
         uri, nullptr);
     Q_EMIT self->certificateErrorChanged();
     return TRUE; // своё предупреждение вместо страницы ошибки WebKit

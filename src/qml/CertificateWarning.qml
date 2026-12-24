@@ -53,7 +53,10 @@ Rectangle {
 
         Item {
             width: scroll.availableWidth
-            implicitHeight: Math.max(scroll.availableHeight, content.implicitHeight + Kirigami.Units.gridUnit * 4)
+            // Высота — от всего предупреждения: availableHeight области прокрутки
+            // сам зависит от высоты содержимого (полоса прокрутки).
+            implicitHeight: Math.max(warning.height - scroll.topPadding - scroll.bottomPadding,
+                                     content.implicitHeight + Kirigami.Units.gridUnit * 4)
 
             ColumnLayout {
                 id: content
