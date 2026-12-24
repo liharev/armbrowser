@@ -13,6 +13,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QUrl>
+#include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 #include <wpe/webkit.h>
 
@@ -140,6 +141,13 @@ class ArmWebView : public QQuickItem, public ArmViewHost, public ArmToplevelClie
     Q_PROPERTY(WebViewHandle* adopt READ adoptHandle WRITE setAdoptHandle)
     Q_PROPERTY(bool webViewReady READ webViewReady NOTIFY webViewReadyChanged)
     Q_PROPERTY(bool capturingMedia READ isCapturingMedia NOTIFY capturingMediaChanged)
+    // Ошибка сертификата последнего перехода (пусто — ошибки нет): url, host,
+    // problems (список причин), subject, issuer, validFrom, validTo,
+    // russianRoot (выдан центром сертификации Минцифры России).
+    Q_PROPERTY(QVariantMap certificateError READ certificateError NOTIFY certificateErrorChanged)
+    // Открытая страница загружена по HTTPS с непроверенным сертификатом
+    // (пользователь сам решил перейти на сайт).
+    Q_PROPERTY(bool insecure READ isInsecure NOTIFY insecureChanged)
 
 public:
     // Вкладка по веб-виду WebKit (для загрузок) и уведомление о загрузке.
@@ -168,6 +176,8 @@ public:
     WebViewHandle* adoptHandle() const { return m_adopt; }
     void setAdoptHandle(WebViewHandle*);
     bool webViewReady() const { return m_webView.get(); }
+    QVariantMap certificateError() const { return m_certError; }
+    bool isInsecure() const { return m_insecure; }
 
     WebKitWebView* webView() const { return m_webView.get(); }
 
@@ -183,6 +193,9 @@ public Q_SLOTS:
     void executeEditingCommand(const QString& command);
     // Скачать адрес (ссылку, изображение) через менеджер загрузок.
     void download(const QUrl& url);
+    // Пользователь решил открыть сайт, несмотря на ошибку сертификата:
+    // сертификат принимается для этого узла до закрытия браузера.
+    void proceedDespiteCertificate();
 
 Q_SIGNALS:
     void urlChanged();
@@ -199,6 +212,8 @@ Q_SIGNALS:
     void webViewReadyChanged();
 
     void loadFailed(const QUrl& url, const QString& message);
+    void certificateErrorChanged();
+    void insecureChanged();
     // Страница открыла новое окно (window.open, target=_blank).
     void newWindowRequested(WebViewHandle* handle);
     // Ссылка открыта средней кнопкой или с Ctrl: адрес для новой вкладки.
@@ -281,6 +296,9 @@ private:
     static void onNotifyZoom(ArmWebView*);
     static void onLoadChanged(WebKitWebView*, WebKitLoadEvent, ArmWebView*);
     static gboolean onLoadFailed(WebKitWebView*, WebKitLoadEvent, const char* uri, GError*, ArmWebView*);
+    static gboolean onLoadFailedWithTlsErrors(WebKitWebView*, const char* uri, GTlsCertificate*, GTlsCertificateFlags, ArmWebView*);
+    void clearCertificateError();
+    void updateInsecure();
     static WebKitWebView* onCreate(WebKitWebView*, WebKitNavigationAction*, ArmWebView*);
     static void onReadyToShow(WebKitWebView*, ArmWebView*);
     static void onClose(WebKitWebView*, ArmWebView*);
@@ -305,6 +323,10 @@ private:
     bool m_active = true;
     bool m_pageFocused = false;
     bool m_pageShown = false;
+    bool m_insecure = false;
+    QVariantMap m_certError;
+    GRef<GTlsCertificate> m_certErrorCertificate;
+    QString m_certErrorHost;
     double m_zoom = 1.0; // масштаб сайта, через масштаб вида (applyZoom)
     bool m_componentComplete = false;
     bool m_renderingInitialized = false;

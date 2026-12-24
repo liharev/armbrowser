@@ -126,6 +126,26 @@ QQC2.ToolBar {
             Keys.onDownPressed: if (completion.visible) suggestionList.incrementCurrentIndex()
             Keys.onUpPressed: if (completion.visible) suggestionList.decrementCurrentIndex()
 
+            // Сайт открыт, несмотря на ошибку сертификата: знак слева в поле
+            // адреса, как «Не защищено» в других браузерах.
+            leftPadding: insecureButton.visible ? insecureButton.width + Kirigami.Units.smallSpacing : undefined
+            QQC2.ToolButton {
+                id: insecureButton
+                visible: bar.view !== null && bar.view.insecure
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                height: parent.height - 2
+                width: height
+                flat: true
+                focusPolicy: Qt.NoFocus
+                icon.name: "security-low"
+                text: i18nc("@info:tooltip", "Соединение не защищено: сертификат сайта не прошёл проверку")
+                display: QQC2.AbstractButton.IconOnly
+                QQC2.ToolTip.text: text
+                QQC2.ToolTip.visible: hovered || pressed
+                QQC2.ToolTip.delay: pressed ? 0 : Kirigami.Units.toolTipDelay
+            }
+
             // Закладка текущей страницы — внутри поля адреса, справа.
             rightPadding: bookmarkButton.width + Kirigami.Units.smallSpacing
             QQC2.ToolButton {

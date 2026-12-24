@@ -51,7 +51,8 @@ Item {
         ArmWebView {
             id: web
             active: page.current
-            focus: page.current
+            // Под предупреждением о сертификате клавиатура не уходит в страницу.
+            focus: page.current && !certificateWarning.shown
             adopt: page.adopt
 
             Component.onCompleted: {
@@ -66,7 +67,8 @@ Item {
             function pushState() {
                 page.tabs.updateState(page.uid, title, url, loading, playingAudio);
                 // В историю — когда страница загрузилась или сменила заголовок.
-                if (!loading)
+                // Заглушка под предупреждением о сертификате — не посещение.
+                if (!loading && certificateError.url === undefined)
                     History.addVisit(url, title);
             }
             // Значок сайта для вкладки и закладок: берём адрес из <link rel=icon>
@@ -133,6 +135,15 @@ Item {
                 tabIndex: page.index
             }
         }
+    }
+
+    CertificateWarning {
+        id: certificateWarning
+        anchors.fill: parent
+        z: 1
+        view: loader.item
+        canCloseTab: page.tabs.count > 1
+        onCloseTabRequested: Qt.callLater(() => page.tabs.closeTab(page.tabs.indexOfUid(page.uid)))
     }
 
     // Запрос доступа к камере, микрофону или экрану — как в Firefox:

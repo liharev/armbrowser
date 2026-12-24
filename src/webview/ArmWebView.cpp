@@ -34,7 +34,9 @@
 #include <KConfigGroup>
 #include <KSharedConfig>
 
+#include <QDateTime>
 #include <QGuiApplication>
+#include <QLocale>
 #include <QQmlEngine>
 #include <QQuickWindow>
 #include <QRunnable>
@@ -386,6 +388,7 @@ void ArmWebView::connectSignals()
     g_signal_connect_swapped(wv, "notify::zoom-level", G_CALLBACK(onNotifyZoom), this);
     g_signal_connect(wv, "load-changed", G_CALLBACK(onLoadChanged), this);
     g_signal_connect(wv, "load-failed", G_CALLBACK(onLoadFailed), this);
+    g_signal_connect(wv, "load-failed-with-tls-errors", G_CALLBACK(onLoadFailedWithTlsErrors), this);
     g_signal_connect(wv, "create", G_CALLBACK(onCreate), this);
     g_signal_connect(wv, "ready-to-show", G_CALLBACK(onReadyToShow), this);
     g_signal_connect(wv, "close", G_CALLBACK(onClose), this);
@@ -989,6 +992,12 @@ void ArmWebView::onLoadChanged(WebKitWebView* webView, WebKitLoadEvent event, Ar
     if (event == WEBKIT_LOAD_COMMITTED) {
         self->m_pageShown = true;
         self->applySiteZoom();
+        // Показана другая страница: предупреждение о сертификате больше не
+        // относится к ней. Заглушка самого предупреждения имеет адрес сайта.
+        if (!self->m_certError.isEmpty()
+            && self->m_certError.value(QStringLiteral("url")).toString() != QString::fromUtf8(webkit_web_view_get_uri(webView)))
+            self->clearCertificateError();
+        self->updateInsecure();
     }
     if (event == WEBKIT_LOAD_COMMITTED || event == WEBKIT_LOAD_FINISHED)
         Q_EMIT self->historyChanged();
@@ -1002,6 +1011,146 @@ gboolean ArmWebView::onLoadFailed(WebKitWebView* webView, WebKitLoadEvent, const
     if (!g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED))
         Q_EMIT self->loadFailed(QUrl(QString::fromUtf8(uri)), QString::fromUtf8(error->message));
     return FALSE; // показать стандартную страницу ошибки WebKit
+}
+
+namespace {
+
+// Поле различающегося имени вида "CN=zakupki.gov.ru,O=…" (RFC 4514):
+// запятые внутри значения экранированы обратной косой чертой.
+QString dnField(const char* dn, const QString& key)
+{
+    const QString s = QString::fromUtf8(dn ? dn : "");
+    QStringList parts;
+    QString cur;
+    for (int i = 0; i < s.size(); ++i) {
+        if (s[i] == u'\\' && i + 1 < s.size()) {
+            cur += s[++i];
+        } else if (s[i] == u',') {
+            parts << cur.trimmed();
+            cur.clear();
+        } else {
+            cur += s[i];
+        }
+    }
+    parts << cur.trimmed();
+    for (const QString& part : parts) {
+        const int eq = part.indexOf(u'=');
+        if (eq > 0 && part.left(eq).trimmed().compare(key, Qt::CaseInsensitive) == 0)
+            return part.mid(eq + 1).trimmed();
+    }
+    return {};
+}
+
+QString certificateName(const char* dn)
+{
+    const QString cn = dnField(dn, QStringLiteral("CN"));
+    const QString org = dnField(dn, QStringLiteral("O"));
+    if (cn.isEmpty())
+        return org.isEmpty() ? QString::fromUtf8(dn ? dn : "") : org;
+    return org.isEmpty() || org == cn ? cn : cn + QStringLiteral(" (") + org + u')';
+}
+
+QString certificateDate(GDateTime* dt)
+{
+    if (!dt)
+        return {};
+    const QDateTime t = QDateTime::fromSecsSinceEpoch(g_date_time_to_unix(dt));
+    g_date_time_unref(dt);
+    return QLocale().toString(t.date(), QLocale::LongFormat);
+}
+
+QStringList certificateProblems(GTlsCertificateFlags errors)
+{
+    QStringList list;
+    if (errors & G_TLS_CERTIFICATE_UNKNOWN_CA)
+        list << QStringLiteral("Сертификат выдан центром сертификации, которому система не доверяет.");
+    if (errors & G_TLS_CERTIFICATE_BAD_IDENTITY)
+        list << QStringLiteral("Сертификат выдан для другого сайта.");
+    if (errors & G_TLS_CERTIFICATE_NOT_ACTIVATED)
+        list << QStringLiteral("Срок действия сертификата ещё не начался. Проверьте дату и время в системе.");
+    if (errors & G_TLS_CERTIFICATE_EXPIRED)
+        list << QStringLiteral("Срок действия сертификата истёк.");
+    if (errors & G_TLS_CERTIFICATE_REVOKED)
+        list << QStringLiteral("Сертификат отозван выдавшим его центром.");
+    if (errors & G_TLS_CERTIFICATE_INSECURE)
+        list << QStringLiteral("Сертификат использует ненадёжный алгоритм.");
+    if (list.isEmpty() || (errors & G_TLS_CERTIFICATE_GENERIC_ERROR))
+        list << QStringLiteral("Сертификат не удалось проверить.");
+    return list;
+}
+
+} // namespace
+
+gboolean ArmWebView::onLoadFailedWithTlsErrors(WebKitWebView* webView, const char* uri, GTlsCertificate* certificate, GTlsCertificateFlags errors, ArmWebView* self)
+{
+    self->applySiteZoom();
+    const QUrl url(QString::fromUtf8(uri));
+    g_autofree char* subject = g_tls_certificate_get_subject_name(certificate);
+    g_autofree char* issuer = g_tls_certificate_get_issuer_name(certificate);
+    const QString issuerName = certificateName(issuer);
+
+    QVariantMap e;
+    e[QStringLiteral("url")] = QString::fromUtf8(uri);
+    e[QStringLiteral("host")] = url.host();
+    e[QStringLiteral("problems")] = certificateProblems(errors);
+    e[QStringLiteral("subject")] = certificateName(subject);
+    e[QStringLiteral("issuer")] = issuerName;
+    e[QStringLiteral("validFrom")] = certificateDate(g_tls_certificate_get_not_valid_before(certificate));
+    e[QStringLiteral("validTo")] = certificateDate(g_tls_certificate_get_not_valid_after(certificate));
+    // Государственные сайты (zakupki.gov.ru, gosuslugi и др.) подписаны
+    // центром сертификации Минцифры, которого нет в списке Mozilla.
+    e[QStringLiteral("russianRoot")] = (errors & G_TLS_CERTIFICATE_UNKNOWN_CA)
+        && issuerName.contains(QStringLiteral("Russian Trusted"), Qt::CaseInsensitive);
+
+    self->m_certErrorCertificate = certificate;
+    self->m_certErrorHost = url.host(QUrl::FullyEncoded);
+    self->m_certError = e;
+    qInfo("armbrowser: ошибка сертификата %s (флаги 0x%x)", qPrintable(url.host()), unsigned(errors));
+
+    // Пустая страница с адресом сайта под предупреждением: адрес остаётся в
+    // строке, «Назад» ведёт на прошлую страницу, а F5 повторяет попытку.
+    webkit_web_view_load_alternate_html(webView,
+        "<!DOCTYPE html><html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body></body></html>",
+        uri, nullptr);
+    Q_EMIT self->certificateErrorChanged();
+    return TRUE; // своё предупреждение вместо страницы ошибки WebKit
+}
+
+void ArmWebView::clearCertificateError()
+{
+    if (m_certError.isEmpty())
+        return;
+    m_certError.clear();
+    m_certErrorCertificate = nullptr;
+    m_certErrorHost.clear();
+    Q_EMIT certificateErrorChanged();
+}
+
+void ArmWebView::updateInsecure()
+{
+    GTlsCertificate* certificate = nullptr;
+    GTlsCertificateFlags errors = GTlsCertificateFlags(0);
+    const bool insecure = m_webView.get()
+        && webkit_web_view_get_tls_info(m_webView.get(), &certificate, &errors)
+        && certificate && errors != 0;
+    if (insecure == m_insecure)
+        return;
+    m_insecure = insecure;
+    Q_EMIT insecureChanged();
+}
+
+void ArmWebView::proceedDespiteCertificate()
+{
+    if (m_certError.isEmpty() || !m_certErrorCertificate.get() || !m_webView.get())
+        return;
+    // Исключение действует для этого сертификата и узла до закрытия
+    // браузера — как временное исключение в Firefox.
+    webkit_network_session_allow_tls_certificate_for_host(
+        webkit_web_view_get_network_session(m_webView.get()),
+        m_certErrorCertificate.get(), m_certErrorHost.toUtf8().constData());
+    const QByteArray uri = m_certError.value(QStringLiteral("url")).toString().toUtf8();
+    clearCertificateError();
+    webkit_web_view_load_uri(m_webView.get(), uri.constData());
 }
 
 WebKitWebView* ArmWebView::onCreate(WebKitWebView* webView, WebKitNavigationAction*, ArmWebView* self)

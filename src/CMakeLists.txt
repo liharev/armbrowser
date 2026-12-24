@@ -26,6 +26,7 @@ qt_add_qml_module(armbrowser
         qml/LibraryDialog.qml
         qml/BookmarksBar.qml
         qml/BookmarkEditDialog.qml
+        qml/CertificateWarning.qml
         qml/WindowControls.qml
         qml/WindowResizeEdges.qml
     SOURCES
