@@ -15,6 +15,8 @@ Kirigami.AbstractApplicationWindow {
     // Задаётся при запуске (из настроек), смена — после перезапуска.
     property bool frameless: false
     flags: frameless ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
+    // Прошлый процесс завис (сбой драйвера GPU) и был перезапущен сторожем.
+    property bool restartedAfterHang: false
     // Страница запросила полноэкранный режим (например, видео).
     property bool contentFullscreen: false
 
@@ -365,6 +367,8 @@ Kirigami.AbstractApplicationWindow {
         // Вкладки прошлого сеанса — в том же порядке; загружается только
         // активная, остальные — когда их откроют.
         const restored = tabModel.restoreSession();
+        if (restartedAfterHang)
+            showPassiveNotification(i18nc("@info", "Браузер перестал отвечать и был перезапущен. Вкладки восстановлены."), "long");
         if (startUrls.length === 0) {
             if (!restored) {
                 tabModel.openTab("about:blank", false, -1);

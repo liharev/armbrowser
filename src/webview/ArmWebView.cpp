@@ -1348,8 +1348,18 @@ void ArmWebView::download(const QUrl& url)
         webkit_web_view_download_uri(m_webView.get(), url.toString(QUrl::FullyEncoded).toUtf8().constData()));
 }
 
-gboolean ArmWebView::onContextMenu(WebKitWebView*, WebKitContextMenu*, WebKitHitTestResult* hit, ArmWebView* self)
+gboolean ArmWebView::onContextMenu(WebKitWebView*, WebKitContextMenu* menu, WebKitHitTestResult* hit, ArmWebView* self)
 {
+    // Страница показала своё меню (contextmenu + preventDefault — Telegram,
+    // MAX, eXpress). WebKit всё равно присылает этот сигнал, если перед этим
+    // было обычное меню: данные прошлого щелчка в ContextMenuController не
+    // сбрасываются, и WebContextMenu::show() отправляет пустое меню. Своё
+    // меню WebKit без пунктов не бывает, поэтому пустое — признак того, что
+    // меню уже показала страница.
+    if (!menu || webkit_context_menu_get_n_items(menu) == 0) {
+        self->m_lastPressPos = QPointF(-1, -1);
+        return TRUE;
+    }
     // Меню рисует QML (Kirigami), стандартное меню WebKit не показываем.
     QPointF pos = self->m_lastPressPos;
     if (pos.x() < 0 || !self->contains(pos))

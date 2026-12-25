@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SingleInstance.h"
+#include "HangWatchdog.h"
+
+#include <QThread>
 
 #include <QCryptographicHash>
 #include <QDBusConnection>
@@ -35,10 +38,19 @@ bool SingleInstance::registerOrForward(const QStringList& urls)
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected())
         return true; // без шины — как раньше, отдельным процессом
-    if (bus.registerService(m_service)) {
-        bus.registerObject(kObjectPath, this, QDBusConnection::ExportScriptableSlots);
-        return true;
+    // После перезапуска сторожем зависаний имя на шине ещё может держать
+    // завершающийся старый процесс: ждём его, а не передаём ему адреса.
+    const int attempts = HangWatchdog::restartedAfterHang() ? 60 : 1;
+    for (int i = 0; i < attempts; ++i) {
+        if (bus.registerService(m_service)) {
+            bus.registerObject(kObjectPath, this, QDBusConnection::ExportScriptableSlots);
+            return true;
+        }
+        if (i + 1 < attempts)
+            QThread::msleep(500);
     }
+    if (HangWatchdog::restartedAfterHang())
+        return true; // старый процесс так и не завершился: открываем окно сами
     // Уже запущен: отдаём адреса и токен активации окна (Wayland не даёт
     // программе самой выйти на передний план без токена от того, кто её
     // запустил).

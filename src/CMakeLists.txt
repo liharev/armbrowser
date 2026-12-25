@@ -44,6 +44,7 @@ qt_add_qml_module(armbrowser
         browser/AppSettings.h browser/AppSettings.cpp
         browser/SitePermissions.h browser/SitePermissions.cpp
         browser/SingleInstance.h browser/SingleInstance.cpp
+        browser/HangWatchdog.h browser/HangWatchdog.cpp
         resources/CgroupScope.h resources/CgroupScope.cpp
         resources/ResourceManager.h resources/ResourceManager.cpp
         adblock/FilterConverter.h adblock/FilterConverter.cpp

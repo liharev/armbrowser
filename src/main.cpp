@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "adblock/AdBlocker.h"
 #include "browser/AppSettings.h"
+#include "browser/HangWatchdog.h"
 #include "browser/SingleInstance.h"
 #include "resources/ResourceManager.h"
 
@@ -63,11 +64,14 @@ int main(int argc, char* argv[])
     engine.setInitialProperties({
         { QStringLiteral("startUrls"), urls },
         { QStringLiteral("frameless"), AppSettings::instance()->tabsInTitleBar() },
+        { QStringLiteral("restartedAfterHang"), HangWatchdog::restartedAfterHang() },
     });
 
     engine.loadFromModule("org.armbrowser", "Main");
     if (engine.rootObjects().isEmpty())
         return 1;
     instance.setTarget(engine.rootObjects().constFirst());
+    // Сторож запускается после загрузки окна: долгий первый запуск — не зависание.
+    HangWatchdog watchdog;
     return app.exec();
 }
