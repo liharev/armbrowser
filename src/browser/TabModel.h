@@ -85,6 +85,11 @@ public:
         bool playingAudio = false;
         bool unloaded = false;
         QDateTime lastActive;
+        // Вкладка, из которой эта открыта и сразу показана (ссылка с
+        // target=_blank, window.open, скачивание). Пока пользователь не ушёл
+        // с новой вкладки, при её закрытии возвращаемся к открывшей — как в
+        // Firefox; иначе выбирается соседняя справа.
+        int openerUid = -1;
     };
     const Tab& tab(int index) const { return m_tabs.at(index); }
 

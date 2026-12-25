@@ -182,8 +182,11 @@ void TabModel::setCurrentIndex(int index)
     if (index < 0 || index >= m_tabs.size() || index == m_current)
         return;
     Q_EMIT tabAboutToActivate(m_tabs.at(index).uid);
-    if (m_current >= 0 && m_current < m_tabs.size())
+    if (m_current >= 0 && m_current < m_tabs.size()) {
         m_tabs[m_current].lastActive = QDateTime::currentDateTimeUtc();
+        // Пользователь ушёл с вкладки — связь с открывшей больше не действует.
+        m_tabs[m_current].openerUid = -1;
+    }
     m_current = index;
     Tab& tab = m_tabs[m_current];
     tab.lastActive = QDateTime::currentDateTimeUtc();
@@ -204,6 +207,8 @@ int TabModel::insertTab(Tab&& tab, bool background, int afterIndex)
 {
     int row = afterIndex >= 0 && afterIndex < m_tabs.size() ? afterIndex + 1 : m_tabs.size();
     tab.lastActive = QDateTime::currentDateTimeUtc();
+    if (!background && afterIndex >= 0 && m_current >= 0 && m_current < m_tabs.size())
+        tab.openerUid = m_tabs.at(m_current).uid;
     beginInsertRows(QModelIndex(), row, row);
     m_tabs.insert(row, std::move(tab));
     endInsertRows();
@@ -249,6 +254,7 @@ void TabModel::closeTab(int index)
     if (index < 0 || index >= m_tabs.size())
         return;
     const bool wasCurrent = index == m_current;
+    const int openerUid = m_tabs.at(index).openerUid;
     Q_EMIT tabAboutToRelease(m_tabs.at(index).uid);
     beginRemoveRows(QModelIndex(), index, index);
     m_tabs.removeAt(index);
@@ -263,9 +269,12 @@ void TabModel::closeTab(int index)
         return;
     }
     if (wasCurrent) {
-        // Как в большинстве браузеров: переходим на соседнюю справа вкладку.
+        // Вкладку только что открыла другая (например, ссылка на файл, и
+        // вкладка закрылась сама после начала скачивания) — возвращаемся к
+        // открывшей. Иначе, как в большинстве браузеров, — соседняя справа.
+        const int opener = openerUid >= 0 ? indexOfUid(openerUid) : -1;
         m_current = -1;
-        setCurrentIndex(qMin(index, int(m_tabs.size()) - 1));
+        setCurrentIndex(opener >= 0 ? opener : qMin(index, int(m_tabs.size()) - 1));
     } else if (index < m_current) {
         --m_current;
         Q_EMIT currentIndexChanged();
