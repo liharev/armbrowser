@@ -1056,7 +1056,7 @@ QString certificateDate(GDateTime* dt)
         return {};
     const QDateTime t = QDateTime::fromSecsSinceEpoch(g_date_time_to_unix(dt));
     g_date_time_unref(dt);
-    return QLocale().toString(t.date(), QLocale::LongFormat);
+    return QLocale().toString(t.date(), QStringLiteral("d MMMM yyyy"));
 }
 
 QStringList certificateProblems(GTlsCertificateFlags errors)

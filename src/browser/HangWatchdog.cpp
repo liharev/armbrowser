@@ -62,9 +62,16 @@ bool HangWatchdog::restartedAfterHang()
 
 void HangWatchdog::run()
 {
+    qint64 lastCheck = nowMs();
     while (!m_stop) {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
-        const qint64 silent = nowMs() - m_lastBeat;
+        const qint64 now = nowMs();
+        // Сам сторож долго не просыпался — значит, стоял весь процесс
+        // (SIGSTOP, отладчик), а не только окно: начинаем отсчёт заново.
+        if (now - lastCheck > 3000)
+            m_lastBeat = now;
+        lastCheck = now;
+        const qint64 silent = now - m_lastBeat;
         if (silent > kHangMs) {
             reportAndRestart(silent);
             return;

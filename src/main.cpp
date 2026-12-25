@@ -16,6 +16,8 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QThread>
+#include <QTimer>
 #include <QUrl>
 
 int main(int argc, char* argv[])
@@ -73,5 +75,10 @@ int main(int argc, char* argv[])
     instance.setTarget(engine.rootObjects().constFirst());
     // Сторож запускается после загрузки окна: долгий первый запуск — не зависание.
     HangWatchdog watchdog;
+    // Проверка сторожа: ARMBROWSER_DEBUG_HANG=N — через N секунд главный
+    // поток засыпает на минуту, как при зависании драйвера.
+    if (const int hangAfter = qEnvironmentVariableIntValue("ARMBROWSER_DEBUG_HANG"); hangAfter > 0
+        && !HangWatchdog::restartedAfterHang())
+        QTimer::singleShot(hangAfter * 1000, [] { QThread::sleep(60); });
     return app.exec();
 }
