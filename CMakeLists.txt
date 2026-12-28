@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(armbrowser VERSION 0.8.1 LANGUAGES C CXX)
+project(armbrowser VERSION 0.9.0 LANGUAGES C CXX)
 
 set(QT_MIN_VERSION 6.8)
 set(KF_MIN_VERSION 6.10)
@@ -29,6 +29,7 @@ pkg_check_modules(WPE REQUIRED IMPORTED_TARGET wpe-webkit-2.0 wpe-platform-2.0)
 pkg_check_modules(EPOXY REQUIRED IMPORTED_TARGET epoxy)
 pkg_check_modules(HUNSPELL REQUIRED IMPORTED_TARGET hunspell)
 pkg_check_modules(WPE_EXTENSION REQUIRED IMPORTED_TARGET wpe-web-process-extension-2.0)
+pkg_check_modules(SOUP REQUIRED IMPORTED_TARGET libsoup-3.0)
 
 add_subdirectory(src)
 

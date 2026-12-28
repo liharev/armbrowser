@@ -23,6 +23,7 @@ qt_add_qml_module(armbrowser
         qml/settings/SettingsPerformancePage.qml
         qml/settings/SettingsAdBlockPage.qml
         qml/settings/SettingsSitesPage.qml
+        qml/settings/SettingsIdentityPage.qml
         qml/LibraryDialog.qml
         qml/BookmarksBar.qml
         qml/BookmarkEditDialog.qml
@@ -49,6 +50,7 @@ qt_add_qml_module(armbrowser
         browser/WindowState.h browser/WindowState.cpp
         browser/LayoutFix.h browser/LayoutFix.cpp
         browser/Printing.h browser/Printing.cpp
+        browser/SiteIdentity.h browser/SiteIdentity.cpp
         resources/CgroupScope.h resources/CgroupScope.cpp
         resources/ResourceManager.h resources/ResourceManager.cpp
         adblock/FilterConverter.h adblock/FilterConverter.cpp
@@ -91,7 +93,7 @@ install(TARGETS armbrowser ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 # Расширение веб-процесса: сообщает браузеру PID процесса страницы
 # (см. extension/armbrowser-extension.c). Загружается самим WebKit.
 add_library(armbrowser-extension MODULE extension/armbrowser-extension.c)
-target_link_libraries(armbrowser-extension PRIVATE PkgConfig::WPE_EXTENSION)
+target_link_libraries(armbrowser-extension PRIVATE PkgConfig::WPE_EXTENSION PkgConfig::SOUP)
 set_target_properties(armbrowser-extension PROPERTIES
     PREFIX "lib"
     C_VISIBILITY_PRESET hidden

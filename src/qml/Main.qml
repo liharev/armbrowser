@@ -357,6 +357,12 @@ Kirigami.AbstractApplicationWindow {
                 page: () => Qt.createComponent("org.armbrowser", "SettingsAdBlockPage")
             },
             KirigamiSettings.ConfigurationModule {
+                moduleId: "identity"
+                text: i18nc("@title", "Представление для сайтов")
+                icon.name: "preferences-web-browser-identification"
+                page: () => Qt.createComponent("org.armbrowser", "SettingsIdentityPage")
+            },
+            KirigamiSettings.ConfigurationModule {
                 moduleId: "sites"
                 text: i18nc("@title", "Сайты")
                 icon.name: "preferences-web-browser-cookies"

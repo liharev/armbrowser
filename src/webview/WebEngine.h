@@ -40,6 +40,13 @@ protected:
 private:
     WebEngine();
     void applySystemSettings();
+    // «Представление для сайтов» (SiteIdentity): скрипты для страниц и
+    // строки User-Agent для расширения веб-процесса.
+    void installIdentityScripts(WebKitUserContentManager* manager);
+    void rebuildIdentityRules();
+
+    QList<WebKitUserContentManager*> m_contentManagers; // живые, без ссылки
+    QList<WebKitUserScript*> m_identityScripts;
 
     GRef<WPEDisplay> m_display;
     GRef<WebKitWebContext> m_context;

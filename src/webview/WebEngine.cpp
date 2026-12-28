@@ -8,6 +8,9 @@
 #include "ArmWebView.h"
 #include "adblock/AdBlocker.h"
 #include "browser/DownloadModel.h"
+#include <QJsonDocument>
+#include <QJsonArray>
+#include "browser/SiteIdentity.h"
 #include "NetworkSettings.h"
 
 #include <QCoreApplication>
@@ -105,6 +108,8 @@ WebEngine::WebEngine()
     // на SSD, повторная загрузка с него быстрая.
     webkit_web_context_set_cache_model(m_context.get(), WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
     webkit_web_context_set_web_process_extensions_directory(m_context.get(), extensionsDirectory().toUtf8().constData());
+    rebuildIdentityRules();
+    QObject::connect(SiteIdentity::instance(), &SiteIdentity::changed, this, &WebEngine::rebuildIdentityRules);
     webkit_web_context_set_spell_checking_enabled(m_context.get(), TRUE);
     const char* const languages[] = { "ru_RU", "en_US", nullptr };
     webkit_web_context_set_spell_checking_languages(m_context.get(), languages);
@@ -191,6 +196,67 @@ QString socketSummary(int pid)
 }
 
 } // namespace
+
+void WebEngine::rebuildIdentityRules()
+{
+    const QList<SiteIdentity::Rule> rules = SiteIdentity::instance()->effectiveRules();
+
+    // Заголовок User-Agent: расширение веб-процесса подставляет строку
+    // правила в запросы страниц этих сайтов. Новые процессы получают правила
+    // при запуске, уже работающие — сообщением.
+    GVariantBuilder builder;
+    g_variant_builder_init(&builder, G_VARIANT_TYPE("a{ss}"));
+    for (const SiteIdentity::Rule& r : rules) {
+        const auto id = SiteIdentity::identityFor(r.browser, r.device, r.system);
+        g_variant_builder_add(&builder, "{ss}", r.host.toUtf8().constData(), id.userAgent.toUtf8().constData());
+    }
+    GVariant* table = g_variant_ref_sink(g_variant_builder_end(&builder));
+    webkit_web_context_set_web_process_extensions_initialization_user_data(m_context.get(), table);
+    webkit_web_context_send_message_to_all_extensions(m_context.get(), webkit_user_message_new("armbrowser:identities", table));
+    g_variant_unref(table);
+
+    // Скрипты страниц: navigator.* как у выбранного браузера и устройства.
+    QList<WebKitUserScript*> scripts;
+    for (const SiteIdentity::Rule& r : rules) {
+        const auto id = SiteIdentity::identityFor(r.browser, r.device, r.system);
+        const QByteArray values = QJsonDocument(QJsonArray { id.userAgent, id.platform, id.vendor, id.maxTouchPoints })
+                                      .toJson(QJsonDocument::Compact);
+        const QByteArray js = "(function () {\n"
+                              "  const v = " + values + ";\n"
+                              "  const N = Navigator.prototype;\n"
+                              "  const def = (name, value) => Object.defineProperty(N, name, { get: () => value, configurable: true });\n"
+                              "  def('userAgent', v[0]);\n"
+                              "  def('appVersion', v[0].replace(/^Mozilla\\//, ''));\n"
+                              "  def('platform', v[1]);\n"
+                              "  def('vendor', v[2]);\n"
+                              "  def('maxTouchPoints', v[3]);\n"
+                              "})();";
+        const QByteArray host = r.host.toUtf8();
+        const QByteArray patterns[] = { "https://" + host + "/*", "https://*." + host + "/*", "http://" + host + "/*", "http://*." + host + "/*" };
+        const char* allow[] = { patterns[0].constData(), patterns[1].constData(), patterns[2].constData(), patterns[3].constData(), nullptr };
+        scripts.append(webkit_user_script_new(js.constData(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, allow, nullptr));
+    }
+    for (WebKitUserContentManager* manager : std::as_const(m_contentManagers)) {
+        for (WebKitUserScript* old : std::as_const(m_identityScripts))
+            webkit_user_content_manager_remove_script(manager, old);
+        for (WebKitUserScript* script : std::as_const(scripts))
+            webkit_user_content_manager_add_script(manager, script);
+    }
+    for (WebKitUserScript* old : std::as_const(m_identityScripts))
+        webkit_user_script_unref(old);
+    m_identityScripts = scripts;
+}
+
+void WebEngine::installIdentityScripts(WebKitUserContentManager* manager)
+{
+    for (WebKitUserScript* script : std::as_const(m_identityScripts))
+        webkit_user_content_manager_add_script(manager, script);
+    m_contentManagers.append(manager);
+    g_object_weak_ref(G_OBJECT(manager), +[](gpointer data, GObject* gone) {
+        static_cast<WebEngine*>(data)->m_contentManagers.removeAll(reinterpret_cast<WebKitUserContentManager*>(gone));
+    }, this);
+}
 
 void WebEngine::resetNetworkProcess()
 {
@@ -287,45 +353,9 @@ WebKitWebView* WebEngine::createWebView()
     // скомпилированный фильтр общий и памяти на вкладку почти не занимает.
     auto userContent = GRef<WebKitUserContentManager>::adopt(webkit_user_content_manager_new());
     AdBlocker::instance()->registerContentManager(userContent.get());
-    // Telegram Web по строке браузера решает, рисовать ли эмодзи своими
-    // картинками: при «OS X» он полагается на системный шрифт Apple Color
-    // Emoji, которого в Linux нет, и эмодзи выходят чёрно-белыми или
-    // пустыми квадратами. Скриптам Telegram показываем Linux — эмодзи как в
-    // других браузерах, а сочетания клавиш — с Ctrl, а не с Cmd. Заголовок
-    // User-Agent в запросах не меняется.
-    {
-        static const char kTelegramUa[] = R"JS((function () {
-  const ua = navigator.userAgent.replace(/\(Macintosh; Intel Mac OS X [^)]*\)/, '(X11; Linux x86_64)');
-  Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => ua, configurable: true });
-  Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'Linux x86_64', configurable: true });
-})();)JS";
-        static const char* const kTelegramSites[] = { "https://web.telegram.org/*", nullptr };
-        WebKitUserScript* script = webkit_user_script_new(kTelegramUa, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kTelegramSites, nullptr);
-        webkit_user_content_manager_add_script(userContent.get(), script);
-        webkit_user_script_unref(script);
-    }
-    // Редакторы документов (Яндекс Документы — редактор на volga.yandex.ru,
-    // Google Документы) выбирают способ печати по строке браузера: для
-    // Safari Яндекс сразу скачивает PDF, а Google пытается открыть окно и
-    // ничего не показывает. Для Chrome и Firefox они загружают PDF в скрытый
-    // фрейм и вызывают print() — браузер открывает такой PDF в окне просмотра
-    // с диалогом печати (как форма печати в Firefox). Поэтому скриптам этих
-    // редакторов показываем Chrome на Linux; заголовок User-Agent не меняется.
-    {
-        static const char kEditorsUa[] = R"JS((function () {
-  const ua = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36';
-  Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => ua, configurable: true });
-  Object.defineProperty(Navigator.prototype, 'appVersion', { get: () => ua.slice(8), configurable: true });
-  Object.defineProperty(Navigator.prototype, 'vendor', { get: () => 'Google Inc.', configurable: true });
-  Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'Linux x86_64', configurable: true });
-})();)JS";
-        static const char* const kEditorSites[] = { "https://docs.yandex.ru/*", "https://volga.yandex.ru/*", "https://docs.google.com/*", nullptr };
-        WebKitUserScript* script = webkit_user_script_new(kEditorsUa, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kEditorSites, nullptr);
-        webkit_user_content_manager_add_script(userContent.get(), script);
-        webkit_user_script_unref(script);
-    }
+    // Как представляться отдельным сайтам («Представление для сайтов»):
+    // встроенные правила для Документов и Telegram и свои правила.
+    installIdentityScripts(userContent.get());
     // Отладка вёрстки (ARMBROWSER_DEBUG_LAYOUT=1 вместе с
     // ARMBROWSER_DEBUG_CONSOLE=1): размеры области просмотра каждой
     // страницы и фрейма — в журнал. Только адрес сайта и путь, без

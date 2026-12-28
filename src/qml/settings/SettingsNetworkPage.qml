@@ -16,7 +16,7 @@ FormCard.FormCardPage {
     FormCard.FormCard {
         FormCard.FormComboBoxDelegate {
             text: i18nc("@label:listbox", "Представляться как")
-            description: i18nc("@info", "Некоторые сервисы работают только с определёнными браузерами. Действует на страницы после их перезагрузки.")
+            description: i18nc("@info", "Для всех сайтов, кроме перечисленных в «Представлении для сайтов». Действует на страницы после их перезагрузки.")
             textRole: "text"
             valueRole: "value"
             model: [
