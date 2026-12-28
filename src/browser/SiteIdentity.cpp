@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SiteIdentity.h"
+#include "LayoutFix.h"
 
 #include <KConfigGroup>
 #include <KSharedConfig>
@@ -241,6 +242,12 @@ QString SiteIdentity::normalizeHost(const QString& input) const
     QString text = input.trimmed();
     if (text.isEmpty())
         return {};
+    // «щящтюкг» — это «ozon.ru», набранный в русской раскладке.
+    if (!text.contains(QLatin1Char('.'))) {
+        const QString converted = LayoutFix::convert(text);
+        if (converted.contains(QLatin1Char('.')))
+            text = converted;
+    }
     if (!text.contains(QLatin1String("://")))
         text.prepend(QStringLiteral("https://"));
     QString host = QUrl(text).host().toLower();

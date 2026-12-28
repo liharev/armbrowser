@@ -107,6 +107,13 @@ FormCard.FormCardPage {
                 readOnly: editor.editing
                 inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
             }
+            QQC2.Label {
+                visible: editor.host !== "" && editor.host !== hostField.text.trim().toLowerCase()
+                Kirigami.FormData.label: ""
+                text: i18nc("@info %1 site", "Будет сохранено как %1", editor.host)
+                font: Kirigami.Theme.smallFont
+                opacity: 0.8
+            }
             QQC2.ComboBox {
                 id: browserBox
                 Kirigami.FormData.label: i18nc("@label:listbox", "Браузер:")
