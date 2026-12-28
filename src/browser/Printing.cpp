@@ -7,6 +7,8 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QLineEdit>
+#include <QRegularExpression>
 #include <QPageLayout>
 #include <QPrintDialog>
 #include <QPrinter>
@@ -91,6 +93,18 @@ bool Printing::runDialog(QPrinter& printer, QWindow* parent)
         | QAbstractPrintDialog::PrintToFile | QAbstractPrintDialog::PrintShowPageSize);
     // Диалог — поверх окна браузера (на Wayland без родителя он открылся бы
     // где угодно и не модально).
+    // «Печать в файл»: Qt предлагает только текущую папку, без имени файла,
+    // и сам же отказывается её принять. Подставляем «Загрузки/<название>.pdf».
+    if (auto* fileName = dialog.findChild<QLineEdit*>(QStringLiteral("filename"))) {
+        QString name = printer.docName().trimmed();
+        name.replace(QRegularExpression(QStringLiteral("[/\\\\:*?\"<>|]+")), QStringLiteral(" "));
+        if (name.isEmpty())
+            name = QStringLiteral("page");
+        QString dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+        if (dir.isEmpty())
+            dir = QDir::homePath();
+        fileName->setText(QDir(dir).filePath(name.left(120) + QStringLiteral(".pdf")));
+    }
     dialog.winId();
     if (parent && dialog.windowHandle())
         dialog.windowHandle()->setTransientParent(parent);
