@@ -16,6 +16,9 @@ public:
 
     // Адрес, если ввод похож на адрес, иначе — поисковый запрос.
     Q_INVOKABLE QUrl fromUserInput(const QString& input) const;
+    // То же для адресной строки: ввод в неверной раскладке исправляется
+    // (LayoutFix), сам текст в строке остаётся как есть.
+    Q_INVOKABLE QUrl fromAddressBarInput(const QString& input) const;
     // Короткая форма адреса для показа в строке (без https://, без завершающего /).
     Q_INVOKABLE QString displayString(const QUrl& url) const;
     // Копирование текста (адреса ссылки, изображения) в буфер обмена.

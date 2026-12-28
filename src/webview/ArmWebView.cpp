@@ -401,6 +401,16 @@ void ArmWebView::connectSignals()
     g_signal_connect(wv, "context-menu", G_CALLBACK(onContextMenu), this);
     g_signal_connect(wv, "permission-request", G_CALLBACK(onPermissionRequest), this);
     g_signal_connect_swapped(wv, "notify::camera-capture-state", G_CALLBACK(onNotifyCapture), this);
+    // window.print() — сигнал патча движка 0010 (в старом движке его нет).
+    if (g_signal_lookup("print-requested", WEBKIT_TYPE_WEB_VIEW)) {
+        g_signal_connect(wv, "print-requested", G_CALLBACK(+[](WebKitWebView*, ArmWebView* self) -> gboolean {
+            Q_EMIT self->printRequested();
+            return TRUE;
+        }), this);
+    }
+    g_signal_connect_swapped(wv, "notify::is-web-process-responsive", G_CALLBACK(+[](ArmWebView* self) {
+        Q_EMIT self->webProcessResponsiveChanged();
+    }), this);
     g_signal_connect_swapped(wv, "notify::microphone-capture-state", G_CALLBACK(onNotifyCapture), this);
     g_signal_connect_swapped(wv, "notify::display-capture-state", G_CALLBACK(onNotifyCapture), this);
 }
@@ -658,6 +668,21 @@ void ArmWebView::reload()
 {
     if (m_webView)
         webkit_web_view_reload(m_webView.get());
+}
+
+bool ArmWebView::isWebProcessResponsive() const
+{
+    return !m_webView || webkit_web_view_get_is_web_process_responsive(m_webView.get());
+}
+
+void ArmWebView::restartWebProcess()
+{
+    if (!m_webView)
+        return;
+    qInfo("armbrowser: перезапуск зависшего процесса страницы %s", qPrintable(url().host()));
+    // Процесс завершается; страница перезагрузится в новом процессе
+    // (обработчик web-process-terminated в TabPage).
+    webkit_web_view_terminate_web_process(m_webView.get());
 }
 
 void ArmWebView::reloadBypassCache()
@@ -1279,6 +1304,29 @@ gboolean ArmWebView::onPermissionRequest(WebKitWebView* webView, WebKitPermissio
 
 gboolean ArmWebView::onDecidePolicy(WebKitWebView* webView, WebKitPolicyDecision* decision, WebKitPolicyDecisionType type, ArmWebView* self)
 {
+    if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
+        // PDF движок показать не может и скачивает. Если сайт хотел его
+        // показать (нет Content-Disposition: attachment), открываем своё окно
+        // просмотра с печатью — как встроенный просмотр PDF в Firefox.
+        auto* response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
+        WebKitURIResponse* r = webkit_response_policy_decision_get_response(response);
+        const char* mime = webkit_uri_response_get_mime_type(r);
+        if (g_strcmp0(mime, "application/pdf") != 0 && g_strcmp0(mime, "application/x-pdf") != 0)
+            return FALSE;
+        if (SoupMessageHeaders* headers = webkit_uri_response_get_http_headers(r)) {
+            char* disposition = nullptr;
+            if (soup_message_headers_get_content_disposition(headers, &disposition, nullptr)) {
+                const bool attachment = g_ascii_strcasecmp(disposition, "attachment") == 0;
+                g_free(disposition);
+                if (attachment)
+                    return FALSE; // явная загрузка файла
+            }
+        }
+        const QString uri = QString::fromUtf8(webkit_uri_response_get_uri(r));
+        self->m_pdfViews.insert(uri, !webkit_response_policy_decision_is_main_frame_main_resource(response));
+        webkit_policy_decision_download(decision);
+        return TRUE;
+    }
     if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION)
         return FALSE;
     auto* navigation = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
@@ -1378,6 +1426,21 @@ gboolean ArmWebView::onContextMenu(WebKitWebView*, WebKitContextMenu* menu, WebK
     self->m_lastPressPos = QPointF(-1, -1);
     Q_EMIT self->contextMenuRequested(info);
     return TRUE;
+}
+
+bool ArmWebView::takePdfView(const QString& uri, bool* subframe)
+{
+    auto it = m_pdfViews.find(uri);
+    // После перенаправлений адрес загрузки может отличаться от адреса ответа:
+    // если ждём один PDF, это он.
+    if (it == m_pdfViews.end() && m_pdfViews.size() == 1)
+        it = m_pdfViews.begin();
+    if (it == m_pdfViews.end())
+        return false;
+    if (subframe)
+        *subframe = it.value();
+    m_pdfViews.erase(it);
+    return true;
 }
 
 ArmWebView* ArmWebView::fromWebView(WebKitWebView* webView)

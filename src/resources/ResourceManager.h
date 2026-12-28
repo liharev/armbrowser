@@ -115,6 +115,13 @@ public:
 
     Q_INVOKABLE void freezeTab(int index);
     Q_INVOKABLE void unloadTab(int index);
+    // Активная страница не отвечает: возможно, WebKit открыл её в уже
+    // существующем процессе того же сайта, который заморожен вместе с
+    // фоновой вкладкой (браузер узнаёт процесс страницы только после её
+    // создания, а замороженный процесс не может о себе сообщить). Размораживаем
+    // всё и минуту ничего не замораживаем — за это время страница сообщит
+    // свой процесс.
+    Q_INVOKABLE void thawAll(const QString& reason);
 
 Q_SIGNALS:
     void tabModelChanged();
@@ -176,6 +183,7 @@ private:
     QHash<int, TabSession> m_sessions;
     QHash<QString, quint64> m_pageCost; // хост -> типичное потребление
     QDateTime m_lastForcedUnload;
+    QDateTime m_noFreezeUntil;      // после thawAll заморозка приостановлена
     // Идёт фоновое вытеснение памяти замороженной вкладки в swap.
     QAtomicInt m_reclaimRunning { 0 };
 

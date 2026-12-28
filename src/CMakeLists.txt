@@ -27,6 +27,7 @@ qt_add_qml_module(armbrowser
         qml/BookmarksBar.qml
         qml/BookmarkEditDialog.qml
         qml/CertificateWarning.qml
+        qml/PdfViewer.qml
         qml/WindowControls.qml
         qml/WindowResizeEdges.qml
     SOURCES
@@ -45,6 +46,9 @@ qt_add_qml_module(armbrowser
         browser/SitePermissions.h browser/SitePermissions.cpp
         browser/SingleInstance.h browser/SingleInstance.cpp
         browser/HangWatchdog.h browser/HangWatchdog.cpp
+        browser/WindowState.h browser/WindowState.cpp
+        browser/LayoutFix.h browser/LayoutFix.cpp
+        browser/Printing.h browser/Printing.cpp
         resources/CgroupScope.h resources/CgroupScope.cpp
         resources/ResourceManager.h resources/ResourceManager.cpp
         adblock/FilterConverter.h adblock/FilterConverter.cpp
@@ -71,9 +75,9 @@ target_compile_definitions(armbrowser PRIVATE
 # (signals/slots), поэтому используются только Q_SIGNALS/Q_SLOTS.
 
 target_link_libraries(armbrowser PRIVATE
-    Qt6::Core Qt6::DBus Qt6::Network Qt6::Gui Qt6::GuiPrivate Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::OpenGL
+    Qt6::Core Qt6::DBus Qt6::Network Qt6::Gui Qt6::GuiPrivate Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::OpenGL Qt6::PrintSupport
     KF6::CoreAddons KF6::I18n KF6::ConfigCore
-    PkgConfig::WPE PkgConfig::EPOXY
+    PkgConfig::WPE PkgConfig::EPOXY PkgConfig::HUNSPELL
 )
 
 # Библиотеки движка лежат вне стандартных путей.

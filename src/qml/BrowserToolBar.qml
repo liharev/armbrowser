@@ -105,7 +105,7 @@ QQC2.ToolBar {
                 if (completion.visible && suggestionList.currentIndex >= 0)
                     go(completion.suggestions[suggestionList.currentIndex].url);
                 else
-                    go(UrlUtils.fromUserInput(text));
+                    go(UrlUtils.fromAddressBarInput(text));
             }
             onTextEdited: {
                 completion.suggestions = History.suggestions(text, 8);
@@ -399,10 +399,16 @@ QQC2.ToolBar {
                 }
                 QQC2.MenuSeparator {}
                 QQC2.MenuItem {
+                    icon.name: "document-print"
+                    text: i18nc("@action:inmenu", "Печать…")
+                    enabled: bar.view !== null && Printing.available
+                    onTriggered: bar.appWindow.printCurrentPage()
+                }
+                QQC2.MenuItem {
                     icon.name: "view-fullscreen"
                     text: i18nc("@action:inmenu", "Полноэкранный режим")
                     checkable: true
-                    checked: bar.appWindow.visibility === Window.FullScreen
+                    checked: bar.appWindow.chromeHidden
                     onTriggered: bar.appWindow.toggleFullscreen()
                 }
                 QQC2.MenuSeparator {}

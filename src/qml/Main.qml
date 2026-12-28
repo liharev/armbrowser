@@ -19,9 +19,17 @@ Kirigami.AbstractApplicationWindow {
     property bool restartedAfterHang: false
     // Страница запросила полноэкранный режим (например, видео).
     property bool contentFullscreen: false
+    // Полноэкранный режим из меню или по F11: страница на весь экран без
+    // панелей браузера, выход — Esc или F11.
+    property bool userFullscreen: false
+    readonly property bool chromeHidden: contentFullscreen || userFullscreen
+    // Вид окна до входа в полноэкранный режим — в него и возвращаемся.
+    property int visibilityBeforeFullscreen: Window.Windowed
 
-    width: Kirigami.Units.gridUnit * 64
-    height: Kirigami.Units.gridUnit * 40
+    // Размер и вид окна — как при прошлом закрытии (WindowState), иначе
+    // размер по умолчанию. Положение запоминает правило KWin.
+    width: WindowState.normalWidth > 0 ? WindowState.normalWidth : Kirigami.Units.gridUnit * 64
+    height: WindowState.normalHeight > 0 ? WindowState.normalHeight : Kirigami.Units.gridUnit * 40
     minimumWidth: Kirigami.Units.gridUnit * 22
     minimumHeight: Kirigami.Units.gridUnit * 16
 
@@ -127,26 +135,103 @@ Kirigami.AbstractApplicationWindow {
         tabModel.closeTab(tabModel.currentIndex);
     }
 
-    function setContentFullscreen(fullscreen) {
-        contentFullscreen = fullscreen;
-        if (fullscreen)
+    function saveWindowState() {
+        if (root.visibility === Window.Windowed)
+            WindowState.update(root.width, root.height, false);
+        else if (root.visibility === Window.Maximized)
+            WindowState.update(0, 0, true);
+        // Полноэкранный и свёрнутый виды не запоминаем: при следующем
+        // запуске окно откроется таким, каким было до них.
+    }
+    Timer {
+        id: windowStateTimer
+        interval: 500
+        onTriggered: root.saveWindowState()
+    }
+    onWidthChanged: windowStateTimer.restart()
+    onHeightChanged: windowStateTimer.restart()
+    onVisibilityChanged: {
+        windowStateTimer.restart();
+        // Полноэкранный режим сняли средствами KWin: панели возвращаем.
+        if (root.visibility !== Window.FullScreen && root.visibility !== Window.Hidden && root.chromeHidden) {
+            root.contentFullscreen = false;
+            root.userFullscreen = false;
+        }
+    }
+    onClosing: {
+        root.saveWindowState();
+        WindowState.flush();
+    }
+
+    function printCurrentPage() {
+        if (tabModel.currentView)
+            Printing.printView(tabModel.currentView, false);
+    }
+
+    Connections {
+        target: Printing
+        function onFinished(message) {
+            root.showPassiveNotification(message, "long");
+        }
+    }
+
+    // PDF от сайта (например, «Печать» в Яндекс Документах) — в окне просмотра.
+    Connections {
+        target: Downloads
+        function onPdfReady(path, title, printNow) {
+            const viewer = pdfViewerComponent.createObject(null, { path: path, documentTitle: title, printNow: printNow });
+            viewer.show();
+            viewer.raise();
+            viewer.requestActivate();
+        }
+    }
+    Component {
+        id: pdfViewerComponent
+        PdfViewer {}
+    }
+
+    function enterFullscreen() {
+        if (root.visibility !== Window.FullScreen) {
+            root.visibilityBeforeFullscreen = root.visibility === Window.Maximized ? Window.Maximized : Window.Windowed;
             root.showFullScreen();
+        }
+    }
+
+    function exitFullscreen() {
+        contentFullscreen = false;
+        userFullscreen = false;
+        if (root.visibility !== Window.FullScreen)
+            return;
+        if (root.visibilityBeforeFullscreen === Window.Maximized)
+            root.showMaximized();
         else
             root.showNormal();
     }
 
-    function toggleFullscreen() {
-        if (root.visibility === Window.FullScreen) {
-            contentFullscreen = false;
-            root.showNormal();
+    function setContentFullscreen(fullscreen) {
+        if (fullscreen) {
+            contentFullscreen = true;
+            enterFullscreen();
+        } else if (!userFullscreen) {
+            exitFullscreen();
         } else {
-            root.showFullScreen();
+            contentFullscreen = false;
+        }
+    }
+
+    function toggleFullscreen() {
+        if (root.chromeHidden || root.visibility === Window.FullScreen) {
+            exitFullscreen();
+        } else {
+            userFullscreen = true;
+            enterFullscreen();
+            showPassiveNotification(i18nc("@info", "Полноэкранный режим. Нажмите Esc, чтобы выйти."), "short");
         }
     }
 
     header: ColumnLayout {
         spacing: 0
-        visible: !root.contentFullscreen
+        visible: !root.chromeHidden
 
         // Как в Firefox: вкладки сверху, под ними адресная строка с
         // кнопками, индикатором ресурсов и меню, ниже — панель закладок.
@@ -294,6 +379,7 @@ Kirigami.AbstractApplicationWindow {
     // --- Горячие клавиши ---------------------------------------------------
     Shortcut { sequences: [StandardKey.Preferences, "Ctrl+Shift+,"]; onActivated: root.showSettings() }
     Shortcut { sequence: "Ctrl+D"; onActivated: root.toggleBookmark() }
+    Shortcut { sequence: StandardKey.Print; onActivated: root.printCurrentPage() }
     Shortcut { sequences: ["Ctrl+Shift+O", "Ctrl+B"]; onActivated: root.showLibrary(0) }
     Shortcut { sequence: "Ctrl+H"; onActivated: root.showLibrary(1) }
     Shortcut { sequence: "Ctrl+Shift+Y"; onActivated: root.showDownloads() }
@@ -359,11 +445,13 @@ Kirigami.AbstractApplicationWindow {
     Shortcut { sequences: [StandardKey.FullScreen, "F11"]; onActivated: root.toggleFullscreen() }
     Shortcut {
         sequence: "Escape"
-        enabled: root.visibility === Window.FullScreen
-        onActivated: root.toggleFullscreen()
+        enabled: root.chromeHidden || root.visibility === Window.FullScreen
+        onActivated: root.exitFullscreen()
     }
 
     Component.onCompleted: {
+        if (WindowState.maximized)
+            root.showMaximized();
         // Вкладки прошлого сеанса — в том же порядке; загружается только
         // активная, остальные — когда их откроют.
         const restored = tabModel.restoreSession();

@@ -2,6 +2,7 @@
 #include "adblock/AdBlocker.h"
 #include "browser/AppSettings.h"
 #include "browser/HangWatchdog.h"
+#include "browser/WindowState.h"
 #include "browser/SingleInstance.h"
 #include "resources/ResourceManager.h"
 
@@ -59,6 +60,9 @@ int main(int argc, char* argv[])
     // Стиль Plasma: цвета, шрифты и тема берутся из настроек KDE.
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
         QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
+
+    // Положение окна на Wayland запоминает KWin — по правилу окна.
+    WindowState::instance()->ensureKWinPositionRule();
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextObject(new KLocalizedContext(&engine));

@@ -168,6 +168,35 @@ void DownloadModel::add(WebKitDownload* download)
     Q_EMIT activeChanged();
 }
 
+void DownloadModel::addForViewing(WebKitDownload* download, bool printNow)
+{
+    g_object_ref(download);
+    g_object_set_data(G_OBJECT(download), "armbrowser-print-now", GINT_TO_POINTER(printNow ? 1 : 0));
+    g_signal_connect(download, "decide-destination", G_CALLBACK(+[](WebKitDownload* d, const char* suggested, gpointer) -> gboolean {
+        QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/pdf");
+        QDir().mkpath(dir);
+        QString name = suggested ? QString::fromUtf8(suggested) : QString();
+        if (!name.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive))
+            name += QStringLiteral(".pdf");
+        const QString path = uniquePath(dir, name);
+        g_object_set_data_full(G_OBJECT(d), "armbrowser-path", g_strdup(path.toUtf8().constData()), g_free);
+        webkit_download_set_destination(d, path.toUtf8().constData());
+        return TRUE;
+    }), nullptr);
+    g_signal_connect(download, "failed", G_CALLBACK(+[](WebKitDownload* d, GError*, gpointer) {
+        g_object_set_data(G_OBJECT(d), "armbrowser-failed", GINT_TO_POINTER(1));
+    }), nullptr);
+    g_signal_connect(download, "finished", G_CALLBACK(+[](WebKitDownload* d, DownloadModel* self) {
+        const auto* path = static_cast<const char*>(g_object_get_data(G_OBJECT(d), "armbrowser-path"));
+        if (path && !g_object_get_data(G_OBJECT(d), "armbrowser-failed")) {
+            const QString file = QString::fromUtf8(path);
+            Q_EMIT self->pdfReady(file, QFileInfo(file).completeBaseName(),
+                GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "armbrowser-print-now")) != 0);
+        }
+        g_object_unref(d);
+    }), this);
+}
+
 int DownloadModel::indexOf(WebKitDownload* download) const
 {
     for (int i = 0; i < m_items.size(); ++i) {

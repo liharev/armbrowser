@@ -689,9 +689,10 @@ void ResourceManager::applyPolicy()
             freezable.insert(tab.uid);
     }
 
+    const bool freezePaused = m_noFreezeUntil.isValid() && now < m_noFreezeUntil;
     for (Group& g : m_groups) {
         const bool hasCurrent = g.uids.contains(currentUid);
-        bool freeze = !hasCurrent && !g.uids.isEmpty();
+        bool freeze = !freezePaused && !hasCurrent && !g.uids.isEmpty();
         for (int uid : std::as_const(g.uids))
             freeze = freeze && freezable.contains(uid);
         setGroupFrozen(g, freeze);
@@ -779,6 +780,23 @@ void ResourceManager::freezeTab(int index)
             setGroupFrozen(*g, true);
         }
     }
+    updateTabStats();
+    Q_EMIT statsChanged();
+}
+
+void ResourceManager::thawAll(const QString& reason)
+{
+    int thawed = 0;
+    for (Group& g : m_groups) {
+        if (g.frozen) {
+            setGroupFrozen(g, false);
+            ++thawed;
+        }
+    }
+    m_manualFrozen.clear();
+    m_noFreezeUntil = QDateTime::currentDateTimeUtc().addSecs(60);
+    qInfo("armbrowser: %s — разморожено процессов: %d, заморозка приостановлена на минуту",
+        qPrintable(reason), thawed);
     updateTabStats();
     Q_EMIT statsChanged();
 }

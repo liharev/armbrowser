@@ -25,6 +25,33 @@ Item {
     // а не перезапускаем по кругу.
     property double lastAutoRestart: 0
 
+    // Активная страница перестала отвечать (часто — после долгого простоя,
+    // когда она попала в замороженный процесс): сначала размораживаем всё,
+    // а если и через 8 секунд ответа нет — предлагаем перезапустить её.
+    function checkResponsive() {
+        const view = loader.item;
+        if (!view || !page.current)
+            return;
+        if (view.webProcessResponsive) {
+            hangTimer.stop();
+            hangMessage.visible = false;
+            return;
+        }
+        Resources.thawAll(i18nc("@info:status", "активная вкладка не отвечает"));
+        hangTimer.restart();
+    }
+    onCurrentChanged: if (current) Qt.callLater(checkResponsive)
+
+    Timer {
+        id: hangTimer
+        interval: 8000
+        onTriggered: {
+            const view = loader.item;
+            if (view && page.current && !view.webProcessResponsive)
+                hangMessage.visible = true;
+        }
+    }
+
     function unloadAfterCrash() {
         if (!page.current && !page.unloaded)
             page.tabs.setUnloaded(page.index, true);
@@ -109,8 +136,17 @@ Item {
                 const dialog = fileDialogComponent.createObject(page, { request: request });
                 dialog.open();
             }
+            onWebProcessResponsiveChanged: page.checkResponsive()
+            // window.print(): страница ждёт, пока печать не закончится.
+            onPrintRequested: Qt.callLater(() => Printing.printView(web, true))
             onWebProcessTerminated: reason => {
                 console.warn("Процесс страницы завершился:", reason, url);
+                hangMessage.visible = false;
+                // Зависший процесс завершён по кнопке «Перезапустить страницу».
+                if (reason === "terminated") {
+                    reload();
+                    return;
+                }
                 if (!page.current) {
                     // Фоновую вкладку выгружаем: при возврате на неё
                     // страница загрузится заново сама (Max, Telegram).
@@ -213,6 +249,29 @@ Item {
                 icon.name: "dialog-cancel"
                 text: i18nc("@action:button", "Запретить")
                 onTriggered: permissionMessage.answer(false)
+            }
+        ]
+    }
+
+    Kirigami.InlineMessage {
+        id: hangMessage
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: Kirigami.Units.largeSpacing
+        z: 2
+        type: Kirigami.MessageType.Warning
+        showCloseButton: true
+        visible: false
+        text: i18nc("@info", "Страница не отвечает.")
+        actions: [
+            Kirigami.Action {
+                icon.name: "view-refresh"
+                text: i18nc("@action:button", "Перезапустить страницу")
+                onTriggered: {
+                    hangMessage.visible = false;
+                    loader.item && loader.item.restartWebProcess();
+                }
             }
         ]
     }

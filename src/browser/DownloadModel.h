@@ -53,6 +53,9 @@ public:
 
     // Вызывается из WebEngine для каждой новой загрузки сетевой сессии.
     void add(WebKitDownload* download);
+    // PDF для окна просмотра: сохраняется в кэш, в списке загрузок не
+    // показывается; по готовности — pdfReady.
+    void addForViewing(WebKitDownload* download, bool printNow);
 
     Q_INVOKABLE void cancel(int index);
     Q_INVOKABLE void open(int index);
@@ -66,6 +69,9 @@ Q_SIGNALS:
     void activeChanged();
     // Новая загрузка началась: QML показывает кнопку загрузок.
     void started(const QString& fileName);
+    // PDF от сайта загружен: открыть окно просмотра (printNow — сразу
+    // показать диалог печати: PDF пришёл в скрытый фрейм для печати).
+    void pdfReady(const QString& path, const QString& title, bool printNow);
 
 private:
     explicit DownloadModel(QObject* parent = nullptr);

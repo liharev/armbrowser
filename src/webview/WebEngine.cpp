@@ -66,8 +66,16 @@ WebEngine::WebEngine()
     // Все загрузки (по ссылке, из контекстного меню, Content-Disposition)
     // проходят через сессию.
     g_signal_connect(m_session.get(), "download-started", G_CALLBACK(+[](WebKitNetworkSession*, WebKitDownload* download, gpointer) {
-        DownloadModel::instance()->add(download);
-        if (ArmWebView* view = ArmWebView::fromWebView(webkit_download_get_web_view(download)))
+        ArmWebView* view = ArmWebView::fromWebView(webkit_download_get_web_view(download));
+        WebKitURIRequest* request = webkit_download_get_request(download);
+        const QString uri = request ? QString::fromUtf8(webkit_uri_request_get_uri(request)) : QString();
+        bool subframe = false;
+        // PDF, который сайт хотел показать, — в окно просмотра, а не в «Загрузки».
+        if (view && view->takePdfView(uri, &subframe))
+            DownloadModel::instance()->addForViewing(download, subframe);
+        else
+            DownloadModel::instance()->add(download);
+        if (view)
             view->downloadStarted();
     }), nullptr);
 

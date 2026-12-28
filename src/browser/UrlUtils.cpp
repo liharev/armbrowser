@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "UrlUtils.h"
+#include "LayoutFix.h"
 
 #include <KConfigGroup>
 #include <KSharedConfig>
@@ -77,6 +78,14 @@ QUrl UrlUtils::fromUserInput(const QString& rawInput) const
     }
     QString query = QString::fromUtf8(QUrl::toPercentEncoding(input));
     return QUrl(QString(m_searchTemplate).replace(QLatin1String("%s"), query));
+}
+
+QUrl UrlUtils::fromAddressBarInput(const QString& input) const
+{
+    const QString fixed = LayoutFix::correct(input);
+    if (fixed != input)
+        qInfo("armbrowser: ввод в адресной строке исправлен по раскладке");
+    return fromUserInput(fixed);
 }
 
 QString UrlUtils::displayString(const QUrl& url) const

@@ -8,6 +8,7 @@
 #include "ArmViewQt.h"
 #include "GRef.h"
 
+#include <QHash>
 #include <QJSValue>
 #include <QPointer>
 #include <QQuickItem>
@@ -141,6 +142,9 @@ class ArmWebView : public QQuickItem, public ArmViewHost, public ArmToplevelClie
     Q_PROPERTY(WebViewHandle* adopt READ adoptHandle WRITE setAdoptHandle)
     Q_PROPERTY(bool webViewReady READ webViewReady NOTIFY webViewReadyChanged)
     Q_PROPERTY(bool capturingMedia READ isCapturingMedia NOTIFY capturingMediaChanged)
+    // Процесс страницы отвечает (WebKit проверяет это сам при обмене
+    // сообщениями). false у активной вкладки — страница зависла.
+    Q_PROPERTY(bool webProcessResponsive READ isWebProcessResponsive NOTIFY webProcessResponsiveChanged)
     // Ошибка сертификата последнего перехода (пусто — ошибки нет): url, host,
     // problems (список причин), subject, issuer, validFrom, validTo,
     // russianRoot (выдан центром сертификации Минцифры России).
@@ -153,6 +157,10 @@ public:
     // Вкладка по веб-виду WebKit (для загрузок) и уведомление о загрузке.
     static ArmWebView* fromWebView(WebKitWebView*);
     void downloadStarted();
+    // Загрузка по адресу uri — PDF, который сайт хотел показать (не
+    // «сохранить как»): его открывает окно просмотра. subframe — PDF пришёл во
+    // фрейм (так сайты обычно печатают: скрытый iframe и print()).
+    bool takePdfView(const QString& uri, bool* subframe);
     explicit ArmWebView(QQuickItem* parent = nullptr);
     ~ArmWebView() override;
 
@@ -166,6 +174,7 @@ public:
     bool isPlayingAudio() const;
     bool isMuted() const;
     bool isCapturingMedia() const;
+    bool isWebProcessResponsive() const;
     void setMuted(bool);
     QString hoveredLink() const { return m_hoveredLink; }
     double zoomFactor() const;
@@ -186,6 +195,8 @@ public Q_SLOTS:
     void goForward();
     void reload();
     void reloadBypassCache();
+    // Завершить зависший процесс страницы и загрузить её заново.
+    void restartWebProcess();
     void stop();
     void loadHtml(const QString& html, const QUrl& baseUrl = QUrl());
     void runJavaScript(const QString& script, const QJSValue& callback = QJSValue());
@@ -234,6 +245,9 @@ Q_SIGNALS:
     void webProcessReported(uint nsPid, quint64 startTime);
     // Изменилось состояние захвата камеры, микрофона или экрана.
     void capturingMediaChanged();
+    void webProcessResponsiveChanged();
+    // Страница вызвала window.print() и ждёт; печатает Printing.printView().
+    void printRequested();
     // Правый щелчок или клавиша меню. info: x, y, link, linkText, image,
     // media, editable, selection.
     void contextMenuRequested(const QVariantMap& info);
@@ -324,6 +338,7 @@ private:
     bool m_pageFocused = false;
     bool m_pageShown = false;
     bool m_insecure = false;
+    QHash<QString, bool> m_pdfViews; // адрес PDF для просмотра → во фрейме
     QVariantMap m_certError;
     GRef<GTlsCertificate> m_certErrorCertificate;
     QString m_certErrorHost;
