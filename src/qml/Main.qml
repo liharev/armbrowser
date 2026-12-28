@@ -197,7 +197,7 @@ Kirigami.AbstractApplicationWindow {
     function enterFullscreen() {
         if (root.visibility !== Window.FullScreen) {
             root.visibilityBeforeFullscreen = root.visibility === Window.Maximized ? Window.Maximized : Window.Windowed;
-            root.showFullScreen();
+            WindowState.setFullscreen(root, true);
         }
     }
 
@@ -206,10 +206,8 @@ Kirigami.AbstractApplicationWindow {
         userFullscreen = false;
         if (root.visibility !== Window.FullScreen)
             return;
-        if (root.visibilityBeforeFullscreen === Window.Maximized)
-            root.showMaximized();
-        else
-            root.showNormal();
+        // Флаг «развёрнуто» сохранился — окно вернётся в прежний вид.
+        WindowState.setFullscreen(root, false);
     }
 
     function setContentFullscreen(fullscreen) {

@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QTimer>
+#include <QWindow>
 #include <QtQml/qqmlregistration.h>
 
 class QJSEngine;
@@ -38,6 +39,11 @@ public:
     Q_INVOKABLE void update(int normalWidth, int normalHeight, bool maximized);
     // Записать немедленно (при закрытии окна).
     Q_INVOKABLE void flush();
+
+    // Полноэкранный режим без потери прочих состояний окна. showFullScreen()
+    // снимает «развёрнуто», и после выхода окно возвращалось обычным;
+    // здесь флаг полного экрана добавляется к текущим и потом снимается.
+    Q_INVOKABLE void setFullscreen(QWindow* window, bool fullscreen);
 
     // Правило KWin, запоминающее положение окна (создаётся один раз).
     void ensureKWinPositionRule();

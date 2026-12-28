@@ -71,6 +71,20 @@ void WindowState::flush()
     group.sync();
 }
 
+void WindowState::setFullscreen(QWindow* window, bool fullscreen)
+{
+    if (!window)
+        return;
+    Qt::WindowStates states = window->windowStates() & ~Qt::WindowMinimized;
+    if (fullscreen)
+        states |= Qt::WindowFullScreen;
+    else
+        states &= ~Qt::WindowFullScreen;
+    window->setWindowStates(states);
+    if (!window->isVisible())
+        window->setVisible(true);
+}
+
 void WindowState::ensureKWinPositionRule()
 {
     KConfig rules(QStringLiteral("kwinrulesrc"), KConfig::NoGlobals);
