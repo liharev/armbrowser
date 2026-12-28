@@ -179,15 +179,19 @@ Kirigami.AbstractApplicationWindow {
     Connections {
         target: Downloads
         function onPdfReady(path, title, printNow) {
-            const viewer = pdfViewerComponent.createObject(null, { path: path, documentTitle: title, printNow: printNow });
+            // Окно загружается только здесь: без модуля QtQuick.Pdf
+            // (qml6-module-qtquick-pdf) не откроется лишь просмотр PDF.
+            const component = Qt.createComponent("org.armbrowser", "PdfViewer");
+            if (component.status !== Component.Ready) {
+                console.warn("Просмотр PDF недоступен:", component.errorString());
+                Qt.openUrlExternally("file://" + path);
+                return;
+            }
+            const viewer = component.createObject(null, { path: path, documentTitle: title, printNow: printNow });
             viewer.show();
             viewer.raise();
             viewer.requestActivate();
         }
-    }
-    Component {
-        id: pdfViewerComponent
-        PdfViewer {}
     }
 
     function enterFullscreen() {
