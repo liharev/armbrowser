@@ -30,6 +30,7 @@
 #include "WebEngine.h"
 #include "adblock/AdBlocker.h"
 #include "browser/Printing.h"
+#include "browser/DownloadModel.h"
 #include "browser/SitePermissions.h"
 #include "browser/UrlUtils.h"
 
@@ -37,6 +38,11 @@
 #include <KSharedConfig>
 
 #include <QDateTime>
+#include <memory>
+#include <QStandardPaths>
+#include <QRegularExpression>
+#include <QFile>
+#include <QDir>
 #include <QGuiApplication>
 #include <QLocale>
 #include <QQmlEngine>
@@ -415,6 +421,14 @@ void ArmWebView::connectSignals()
             // Сайт загрузил PDF в скрытый фрейм и печатает этот фрейм. PDF уже
             // открыт в окне просмотра с диалогом печати, а во фрейме пусто —
             // второй диалог для пустой страницы не нужен.
+            // Сайт сдался ждать просмотрщик PDF и печатает страницу — PDF уже
+            // напечатан из окна просмотра.
+            if (self->m_skipNextPagePrint && QDateTime::currentMSecsSinceEpoch() < self->m_skipNextPagePrintUntilMs) {
+                self->m_skipNextPagePrint = false;
+                qInfo("armbrowser: печать страницы после PDF для печати — пропущена");
+                Printing::finishPrintRequest(webView);
+                return TRUE;
+            }
             if (QDateTime::currentMSecsSinceEpoch() - self->m_lastFramePdfMs < 30000) {
                 qInfo("armbrowser: печать фрейма с PDF — печатает окно просмотра");
                 Printing::finishPrintRequest(webView);
@@ -706,6 +720,22 @@ void ArmWebView::trackResource(WebKitWebResource* resource)
     g_signal_connect(resource, "notify::response", G_CALLBACK(+[](WebKitWebResource* r, GParamSpec*, ArmWebView* self) {
         self->m_waitingResources.remove(r);
         self->m_lastNetworkActivityMs = QDateTime::currentMSecsSinceEpoch();
+        WebKitURIResponse* response = webkit_web_resource_get_response(r);
+        const char* mime = response ? webkit_uri_response_get_mime_type(response) : nullptr;
+        if (g_strcmp0(mime, "application/pdf") == 0 && self->m_webView
+            && g_strcmp0(webkit_web_resource_get_uri(r), webkit_web_view_get_uri(self->m_webView.get())) != 0) {
+            // PDF загружен страницей как ресурс (fetch, <embed>, <object>), а
+            // не во фрейм. Так печатают Google Документы для Chrome: ждут
+            // сигнала от встроенного просмотрщика PDF, которого здесь нет, и
+            // через несколько минут печатают саму страницу. Для сайтов
+            // печати PDF забираем сами — в окно просмотра с диалогом печати.
+            const QString pageHost = self->url().host();
+            const bool printSite = pageHost == QLatin1String("docs.google.com");
+            qInfo("armbrowser: PDF среди ресурсов страницы: %s на %s%s", qPrintable(UrlUtils::originForLog(QString::fromUtf8(webkit_web_resource_get_uri(r)))),
+                qPrintable(pageHost), printSite ? " — в окно просмотра для печати" : "");
+            if (printSite)
+                g_object_set_data(G_OBJECT(r), "armbrowser-print-pdf", GINT_TO_POINTER(1));
+        }
     }), this);
     auto done = +[](WebKitWebResource* r, gpointer, ArmWebView* self) {
         self->m_lastNetworkActivityMs = QDateTime::currentMSecsSinceEpoch();
@@ -713,9 +743,51 @@ void ArmWebView::trackResource(WebKitWebResource* resource)
     };
     g_signal_connect(resource, "finished", G_CALLBACK(+[](WebKitWebResource* r, ArmWebView* self) {
         self->m_lastNetworkActivityMs = QDateTime::currentMSecsSinceEpoch();
+        if (g_object_get_data(G_OBJECT(r), "armbrowser-print-pdf"))
+            self->openResourcePdfForPrinting(r);
         self->untrackResource(r);
     }), this);
     g_signal_connect(resource, "failed", G_CALLBACK(done), this);
+}
+
+void ArmWebView::openResourcePdfForPrinting(WebKitWebResource* resource)
+{
+    struct Job {
+        QPointer<ArmWebView> view;
+        QString title;
+    };
+    // Один и тот же PDF может прийти дважды: ответом fetch и тем же файлом
+    // через blob: для <embed> — второе окно не нужно.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - m_lastResourcePdfMs < 20000)
+        return;
+    m_lastResourcePdfMs = now;
+    auto* job = new Job { this, title() };
+    m_skipNextPagePrint = true;
+    m_skipNextPagePrintUntilMs = QDateTime::currentMSecsSinceEpoch() + 15 * 60 * 1000;
+    webkit_web_resource_get_data(resource, nullptr, +[](GObject* source, GAsyncResult* result, gpointer data) {
+        std::unique_ptr<Job> job(static_cast<Job*>(data));
+        gsize size = 0;
+        guchar* bytes = webkit_web_resource_get_data_finish(WEBKIT_WEB_RESOURCE(source), result, &size, nullptr);
+        if (!bytes || !size) {
+            g_free(bytes);
+            if (job->view)
+                job->view->m_skipNextPagePrint = false;
+            return;
+        }
+        QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/pdf");
+        QDir().mkpath(dir);
+        QString name = job->title.trimmed();
+        name.replace(QRegularExpression(QStringLiteral("[/\\\\:*?\"<>|]+")), QStringLiteral(" "));
+        if (name.isEmpty())
+            name = QStringLiteral("document");
+        QFile file(QDir(dir).filePath(name.left(100) + QStringLiteral(".pdf")));
+        const bool ok = file.open(QIODevice::WriteOnly) && file.write(reinterpret_cast<const char*>(bytes), qint64(size)) == qint64(size);
+        g_free(bytes);
+        file.close();
+        if (ok)
+            Q_EMIT DownloadModel::instance()->pdfReady(file.fileName(), name, true);
+    }, job);
 }
 
 void ArmWebView::untrackResource(WebKitWebResource* resource)

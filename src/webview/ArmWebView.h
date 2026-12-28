@@ -360,6 +360,10 @@ private:
     void trackResource(WebKitWebResource*);
     void untrackResource(WebKitWebResource*);
     void checkNetworkStall();
+    void openResourcePdfForPrinting(WebKitWebResource*);
+    bool m_skipNextPagePrint = false;
+    qint64 m_lastResourcePdfMs = 0;
+    qint64 m_skipNextPagePrintUntilMs = 0;
     QVariantMap m_certError;
     GRef<GTlsCertificate> m_certErrorCertificate;
     QString m_certErrorHost;
