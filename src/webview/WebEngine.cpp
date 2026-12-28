@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "WebEngine.h"
+#include <csignal>
+#include <QSet>
+#include <QFile>
 
 #include "ArmDisplayQt.h"
 #include "ArmWebView.h"
@@ -151,6 +154,66 @@ WPEDisplay* WebEngine::display()
     // Смена шрифта приложения приходит событием (сигнал fontChanged устарел).
     qGuiApp->installEventFilter(this);
     return m_display.get();
+}
+
+namespace {
+
+// Сокеты TCP процесса — для журнала: всего, установленных, через локальный
+// прокси (127.0.0.1). Адреса сайтов не пишутся.
+QString socketSummary(int pid)
+{
+    QSet<QString> inodes;
+    const QDir fds(QStringLiteral("/proc/%1/fd").arg(pid));
+    for (const QFileInfo& fd : fds.entryInfoList(QDir::System | QDir::NoDotAndDotDot)) {
+        const QString target = fd.symLinkTarget().section(QLatin1Char('/'), -1);
+        if (target.startsWith(QLatin1String("socket:[")))
+            inodes.insert(target.mid(8).chopped(1));
+    }
+    int total = 0, established = 0, proxied = 0;
+    for (const char* table : { "tcp", "tcp6" }) {
+        QFile f(QStringLiteral("/proc/%1/net/%2").arg(pid).arg(QLatin1String(table)));
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        f.readLine();
+        while (!f.atEnd()) {
+            const QList<QByteArray> cols = f.readLine().simplified().split(' ');
+            if (cols.size() < 10 || !inodes.contains(QString::fromLatin1(cols.at(9))))
+                continue;
+            ++total;
+            if (cols.at(3) == "01")
+                ++established;
+            // 0100007F — 127.0.0.1 (порядок байтов /proc/net/tcp).
+            if (cols.at(2).startsWith("0100007F") || cols.at(2).contains("0000000000000000FFFF00000100007F"))
+                ++proxied;
+        }
+    }
+    return QStringLiteral("TCP: %1, установлено %2, к локальному прокси %3").arg(total).arg(established).arg(proxied);
+}
+
+} // namespace
+
+void WebEngine::resetNetworkProcess()
+{
+    const int self = int(QCoreApplication::applicationPid());
+    const QDir proc(QStringLiteral("/proc"));
+    for (const QString& entry : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        bool ok = false;
+        const int pid = entry.toInt(&ok);
+        if (!ok)
+            continue;
+        QFile comm(QStringLiteral("/proc/%1/comm").arg(pid));
+        if (!comm.open(QIODevice::ReadOnly) || !comm.readAll().startsWith("WPENetworkProce"))
+            continue;
+        QFile stat(QStringLiteral("/proc/%1/stat").arg(pid));
+        if (!stat.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray s = stat.readAll();
+        const QList<QByteArray> fields = s.mid(s.lastIndexOf(')') + 2).split(' ');
+        if (fields.size() < 2 || fields.at(1).toInt() != self)
+            continue; // сетевой процесс другого экземпляра браузера
+        qInfo("armbrowser: перезапуск сетевого процесса (%s)", qPrintable(socketSummary(pid)));
+        ::kill(pid, SIGKILL);
+    }
 }
 
 void WebEngine::applyUserAgent()

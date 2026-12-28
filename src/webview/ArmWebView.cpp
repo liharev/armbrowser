@@ -246,6 +246,12 @@ ArmWebView::ArmWebView(QQuickItem* parent)
 
 ArmWebView::~ArmWebView()
 {
+    for (WebKitWebResource* resource : std::as_const(m_trackedResources)) {
+        g_signal_handlers_disconnect_by_data(resource, this);
+        g_object_unref(resource);
+    }
+    m_trackedResources.clear();
+    m_waitingResources.clear();
     if (!m_webView)
         return;
     g_object_set_data(G_OBJECT(m_webView.get()), "armbrowser-view", nullptr);
@@ -417,6 +423,16 @@ void ArmWebView::connectSignals()
             Q_EMIT self->printRequested();
             return TRUE;
         }), this);
+    }
+    // Ответы на запросы страницы: по ним видно, что соединение с сайтом живо.
+    g_signal_connect(wv, "resource-load-started", G_CALLBACK(+[](WebKitWebView*, WebKitWebResource* resource, WebKitURIRequest*, ArmWebView* self) {
+        self->trackResource(resource);
+    }), this);
+    if (!m_stallTimer) {
+        m_stallTimer = new QTimer(this);
+        m_stallTimer->setInterval(5000);
+        connect(m_stallTimer, &QTimer::timeout, this, &ArmWebView::checkNetworkStall);
+        m_stallTimer->start();
     }
     g_signal_connect_swapped(wv, "notify::is-web-process-responsive", G_CALLBACK(+[](ArmWebView* self) {
         Q_EMIT self->webProcessResponsiveChanged();
@@ -678,6 +694,70 @@ void ArmWebView::reload()
 {
     if (m_webView)
         webkit_web_view_reload(m_webView.get());
+}
+
+void ArmWebView::trackResource(WebKitWebResource* resource)
+{
+    if (!resource || m_trackedResources.contains(resource))
+        return;
+    g_object_ref(resource);
+    m_trackedResources.insert(resource);
+    m_waitingResources.insert(resource, QDateTime::currentMSecsSinceEpoch());
+    g_signal_connect(resource, "notify::response", G_CALLBACK(+[](WebKitWebResource* r, GParamSpec*, ArmWebView* self) {
+        self->m_waitingResources.remove(r);
+        self->m_lastNetworkActivityMs = QDateTime::currentMSecsSinceEpoch();
+    }), this);
+    auto done = +[](WebKitWebResource* r, gpointer, ArmWebView* self) {
+        self->m_lastNetworkActivityMs = QDateTime::currentMSecsSinceEpoch();
+        self->untrackResource(r);
+    };
+    g_signal_connect(resource, "finished", G_CALLBACK(+[](WebKitWebResource* r, ArmWebView* self) {
+        self->m_lastNetworkActivityMs = QDateTime::currentMSecsSinceEpoch();
+        self->untrackResource(r);
+    }), this);
+    g_signal_connect(resource, "failed", G_CALLBACK(done), this);
+}
+
+void ArmWebView::untrackResource(WebKitWebResource* resource)
+{
+    if (!m_trackedResources.remove(resource))
+        return;
+    m_waitingResources.remove(resource);
+    g_signal_handlers_disconnect_by_data(resource, this);
+    // Освобождаем после выхода из обработчика сигнала самого ресурса.
+    QTimer::singleShot(0, [resource] { g_object_unref(resource); });
+}
+
+void ArmWebView::checkNetworkStall()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    constexpr qint64 kStallMs = 30000;
+    qint64 oldest = now;
+    for (qint64 started : std::as_const(m_waitingResources))
+        oldest = qMin(oldest, started);
+    const int waiting = m_waitingResources.size();
+    // Давно ждут ответа, ни одного ответа за полминуты, и это не одинокий
+    // «долгий опрос» мессенджера: страница грузится или ждут несколько.
+    const bool stalled = waiting > 0 && now - oldest > kStallMs && now - m_lastNetworkActivityMs > kStallMs
+        && (isLoading() || waiting >= 2);
+    if (stalled == m_networkStalled)
+        return;
+    m_networkStalled = stalled;
+    if (stalled)
+        qInfo("armbrowser: %s — запросы без ответа: %d, самый старый %lld с", qPrintable(url().host()), waiting, (now - oldest) / 1000);
+    Q_EMIT networkStalledChanged();
+}
+
+void ArmWebView::resetNetwork()
+{
+    WebEngine::instance()->resetNetworkProcess();
+    m_waitingResources.clear();
+    m_lastNetworkActivityMs = QDateTime::currentMSecsSinceEpoch();
+    if (m_networkStalled) {
+        m_networkStalled = false;
+        Q_EMIT networkStalledChanged();
+    }
+    QTimer::singleShot(1500, this, [this] { reload(); });
 }
 
 bool ArmWebView::isWebProcessResponsive() const

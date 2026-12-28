@@ -29,6 +29,10 @@ public:
     void applyProxySettings();
     // Идентификация браузера (User-Agent) по NetworkSettings.
     void applyUserAgent();
+    // Завершить сетевой процесс движка: WebKit сразу запускает новый, и все
+    // соединения с сайтами открываются заново. Лечит «мёртвые» соединения
+    // (HTTP/2 через прокси или LTE), на которых висят все запросы к сайту.
+    void resetNetworkProcess();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

@@ -253,6 +253,29 @@ Item {
         ]
     }
 
+    // Запросы к сайту давно без ответа — похоже, оборвалось соединение.
+    // Перезапуск сетевого процесса открывает соединения заново (без
+    // перезапуска браузера: вкладки и вход на сайты сохраняются).
+    Kirigami.InlineMessage {
+        id: stallMessage
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: Kirigami.Units.largeSpacing
+        z: 2
+        type: Kirigami.MessageType.Warning
+        showCloseButton: true
+        visible: page.current && loader.item !== null && loader.item.networkStalled && !hangMessage.visible
+        text: i18nc("@info", "Сайт не отвечает: похоже, оборвалось соединение.")
+        actions: [
+            Kirigami.Action {
+                icon.name: "network-connect"
+                text: i18nc("@action:button", "Восстановить соединение")
+                onTriggered: loader.item && loader.item.resetNetwork()
+            }
+        ]
+    }
+
     Kirigami.InlineMessage {
         id: hangMessage
         anchors.top: parent.top

@@ -9,6 +9,8 @@
 #include "GRef.h"
 
 #include <QHash>
+#include <QTimer>
+#include <QSet>
 #include <QJSValue>
 #include <QPointer>
 #include <QQuickItem>
@@ -145,6 +147,10 @@ class ArmWebView : public QQuickItem, public ArmViewHost, public ArmToplevelClie
     // Процесс страницы отвечает (WebKit проверяет это сам при обмене
     // сообщениями). false у активной вкладки — страница зависла.
     Q_PROPERTY(bool webProcessResponsive READ isWebProcessResponsive NOTIFY webProcessResponsiveChanged)
+    // Запросы страницы давно ждут ответа, а ни один ответ не пришёл: похоже,
+    // оборвалось соединение с сайтом (сетевой процесс держит «мёртвое»
+    // соединение, и все запросы к сайту, F5 и новые вкладки, ждут вечно).
+    Q_PROPERTY(bool networkStalled READ isNetworkStalled NOTIFY networkStalledChanged)
     // Ошибка сертификата последнего перехода (пусто — ошибки нет): url, host,
     // problems (список причин), subject, issuer, validFrom, validTo,
     // russianRoot (выдан центром сертификации Минцифры России).
@@ -175,6 +181,7 @@ public:
     bool isMuted() const;
     bool isCapturingMedia() const;
     bool isWebProcessResponsive() const;
+    bool isNetworkStalled() const { return m_networkStalled; }
     void setMuted(bool);
     QString hoveredLink() const { return m_hoveredLink; }
     double zoomFactor() const;
@@ -197,6 +204,9 @@ public Q_SLOTS:
     void reloadBypassCache();
     // Завершить зависший процесс страницы и загрузить её заново.
     void restartWebProcess();
+    // Перезапустить сетевой процесс движка (все соединения браузера) и
+    // загрузить эту страницу заново.
+    void resetNetwork();
     void stop();
     void loadHtml(const QString& html, const QUrl& baseUrl = QUrl());
     void runJavaScript(const QString& script, const QJSValue& callback = QJSValue());
@@ -246,6 +256,7 @@ Q_SIGNALS:
     // Изменилось состояние захвата камеры, микрофона или экрана.
     void capturingMediaChanged();
     void webProcessResponsiveChanged();
+    void networkStalledChanged();
     // Страница вызвала window.print() и ждёт; печатает Printing.printView().
     void printRequested();
     // Правый щелчок или клавиша меню. info: x, y, link, linkText, image,
@@ -340,6 +351,15 @@ private:
     bool m_insecure = false;
     QHash<QString, bool> m_pdfViews; // адрес PDF для просмотра → во фрейме
     qint64 m_lastFramePdfMs = 0;     // когда PDF из фрейма ушёл в окно просмотра
+    // Запросы страницы, ещё не получившие ответа: ресурс → время начала.
+    QHash<WebKitWebResource*, qint64> m_waitingResources;
+    QSet<WebKitWebResource*> m_trackedResources; // с нашими обработчиками сигналов
+    qint64 m_lastNetworkActivityMs = 0;
+    bool m_networkStalled = false;
+    QTimer* m_stallTimer = nullptr;
+    void trackResource(WebKitWebResource*);
+    void untrackResource(WebKitWebResource*);
+    void checkNetworkStall();
     QVariantMap m_certError;
     GRef<GTlsCertificate> m_certErrorCertificate;
     QString m_certErrorHost;
