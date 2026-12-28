@@ -71,6 +71,9 @@ FormCard.FormCardPage {
 
     Kirigami.Dialog {
         id: editor
+        // Kirigami.Dialog по умолчанию открывается в главном окне приложения,
+        // а нужно — в окне настроек, где находится эта страница.
+        parent: page.QQC2.Overlay.overlay
         property bool editing: false
         title: editing ? i18nc("@title:window", "Представление сайта") : i18nc("@title:window", "Добавить сайт")
         standardButtons: Kirigami.Dialog.Save | Kirigami.Dialog.Cancel
