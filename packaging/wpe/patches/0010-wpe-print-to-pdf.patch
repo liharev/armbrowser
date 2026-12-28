@@ -19,7 +19,7 @@ index e94ec4aa..464a05df 100644
  
      void runModal(WebPageProxy&) final
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 19eeb59d..4313e436 100644
+index 19eeb59d..7d6482f6 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -39,6 +39,7 @@
@@ -80,7 +80,7 @@ index 19eeb59d..4313e436 100644
      /**
       * WebKitWebView::resource-load-started:
       * @web_view: the #WebKitWebView on which the signal is emitted
-@@ -5286,6 +5316,99 @@ WebKitDownload* webkit_web_view_download_uri(WebKitWebView* webView, const char*
+@@ -5286,6 +5316,100 @@ WebKitDownload* webkit_web_view_download_uri(WebKitWebView* webView, const char*
   * Returns: %TRUE if the @web_view connection uses HTTPS and a response has been received
   *    from the server, or %FALSE otherwise.
   */
@@ -146,15 +146,16 @@ index 19eeb59d..4313e436 100644
 +    const double contentWidth = pageWidth - marginLeft - marginRight;
 +    const double contentHeight = pageHeight - marginTop - marginBottom;
 +    if (!frame || contentWidth <= 0 || contentHeight <= 0) {
-+        g_task_return_new_error_literal(task.get(), G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Nothing to print");
++        g_task_return_new_error(task.get(), G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s", "Nothing to print");
 +        return;
 +    }
 +    // Раскладка — в пикселях CSS: 1 пункт = 96/72 пикселя.
 +    constexpr double pixelsPerPoint = 96.0 / 72.0;
-+    PrintInfo printInfo(1, contentWidth * pixelsPerPoint, contentHeight * pixelsPerPoint, WebCore::FloatBoxExtent(0, 0, 0, 0));
-+    page.drawPagesToPDFForWPE(*frame, printInfo, WebCore::FloatSize(pageWidth, pageHeight), WebCore::FloatBoxExtent(marginTop, marginRight, marginBottom, marginLeft), [task = WTF::move(task)](RefPtr<WebCore::SharedBuffer>&& data) {
++    PrintInfo printInfo(1, static_cast<float>(contentWidth * pixelsPerPoint), static_cast<float>(contentHeight * pixelsPerPoint), WebCore::FloatBoxExtent(0.f, 0.f, 0.f, 0.f));
++    WebCore::FloatBoxExtent paperMargin(static_cast<float>(marginTop), static_cast<float>(marginRight), static_cast<float>(marginBottom), static_cast<float>(marginLeft));
++    page.drawPagesToPDFForWPE(*frame, printInfo, WebCore::FloatSize(static_cast<float>(pageWidth), static_cast<float>(pageHeight)), paperMargin, [task = WTF::move(task)](RefPtr<WebCore::SharedBuffer>&& data) {
 +        if (!data || !data->size()) {
-+            g_task_return_new_error_literal(task.get(), G_IO_ERROR, G_IO_ERROR_FAILED, "Failed to print the page");
++            g_task_return_new_error(task.get(), G_IO_ERROR, G_IO_ERROR_FAILED, "%s", "Failed to print the page");
 +            return;
 +        }
 +        g_task_return_pointer(task.get(), data->createGBytes().leakRef(), reinterpret_cast<GDestroyNotify>(g_bytes_unref));
