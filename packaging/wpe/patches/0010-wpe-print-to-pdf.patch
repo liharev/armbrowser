@@ -1,0 +1,376 @@
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
+index e94ec4aa..464a05df 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
+@@ -332,6 +332,15 @@ private:
+     }
+ #endif
+ 
++#if PLATFORM(WPE) && USE(SKIA)
++    // armbrowser: window.print() в WPE — браузер показывает свой диалог печати,
++    // страница ждёт его ответа, как в порте GTK.
++    void printFrame(WebPageProxy&, WebFrameProxy& frame, const WebCore::FloatSize&, CompletionHandler<void()>&& completionHandler) final
++    {
++        webkitWebViewPrintFrameWPE(m_webView, frame, WTF::move(completionHandler));
++    }
++#endif
++
+     bool canRunModal() const final { return true; }
+ 
+     void runModal(WebPageProxy&) final
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
+index 19eeb59d..4313e436 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
+@@ -39,6 +39,7 @@
+ #include "SystemSettingsManagerProxy.h"
+ #include "WebContextMenuItem.h"
+ #include "WebContextMenuItemData.h"
++#include "PrintInfo.h"
+ #include "WebFrameProxy.h"
+ #include "WebKitAuthenticationRequestPrivate.h"
+ #include "WebKitBackForwardListPrivate.h"
+@@ -176,6 +177,9 @@ enum {
+ #if PLATFORM(GTK)
+     PRINT,
+ #endif
++#if PLATFORM(WPE) && USE(SKIA)
++    PRINT_REQUESTED,
++#endif
+ 
+     RESOURCE_LOAD_STARTED,
+ 
+@@ -458,6 +462,11 @@ struct _WebKitWebViewPrivate {
+ #if ENABLE(WEBXR) && USE(OPENXR)
+     bool isImmersiveModeEnabled;
+ #endif
++#if PLATFORM(WPE) && USE(SKIA)
++    // Запрос печати от window.print(): кадр и ответ, которого ждёт страница.
++    std::optional<WebCore::FrameIdentifier> printFrameID;
++    CompletionHandler<void()> printCompletionHandler;
++#endif
+ };
+ 
+ static std::array<unsigned, LAST_SIGNAL> signals;
+@@ -2322,6 +2331,27 @@ static void webkit_web_view_class_init(WebKitWebViewClass* webViewClass)
+         WEBKIT_TYPE_PRINT_OPERATION);
+ #endif // PLATFORM(GTK)
+ 
++#if PLATFORM(WPE) && USE(SKIA)
++    /**
++     * WebKitWebView::print-requested:
++     * @web_view: the #WebKitWebView on which the signal is emitted
++     *
++     * armbrowser: emitted when the page calls window.print(). The page waits
++     * until webkit_web_view_print_request_done() is called. Return %TRUE to
++     * handle the request (print with webkit_web_view_print_to_pdf()).
++     *
++     * Returns: %TRUE to stop other handlers from being invoked for the event.
++     */
++    signals[PRINT_REQUESTED] = g_signal_new(
++        "print-requested",
++        G_TYPE_FROM_CLASS(webViewClass),
++        G_SIGNAL_RUN_LAST,
++        0,
++        g_signal_accumulator_true_handled, nullptr,
++        g_cclosure_marshal_generic,
++        G_TYPE_BOOLEAN, 0);
++#endif
++
+     /**
+      * WebKitWebView::resource-load-started:
+      * @web_view: the #WebKitWebView on which the signal is emitted
+@@ -5286,6 +5316,99 @@ WebKitDownload* webkit_web_view_download_uri(WebKitWebView* webView, const char*
+  * Returns: %TRUE if the @web_view connection uses HTTPS and a response has been received
+  *    from the server, or %FALSE otherwise.
+  */
++#if PLATFORM(WPE) && USE(SKIA)
++void webkitWebViewPrintFrameWPE(WebKitWebView* webView, WebFrameProxy& frame, CompletionHandler<void()>&& completionHandler)
++{
++    auto* priv = webView->priv;
++    if (priv->printCompletionHandler) {
++        completionHandler();
++        return;
++    }
++    priv->printFrameID = frame.frameID();
++    priv->printCompletionHandler = WTF::move(completionHandler);
++    gboolean handled = FALSE;
++    g_signal_emit(webView, signals[PRINT_REQUESTED], 0, &handled);
++    if (!handled)
++        webkit_web_view_print_request_done(webView);
++}
++
++/**
++ * webkit_web_view_print_request_done:
++ * @web_view: a #WebKitWebView
++ *
++ * armbrowser: finishes the print request started by window.print(); the
++ * page continues running.
++ */
++void webkit_web_view_print_request_done(WebKitWebView* webView)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    auto* priv = webView->priv;
++    priv->printFrameID = std::nullopt;
++    if (auto handler = std::exchange(priv->printCompletionHandler, nullptr))
++        handler();
++}
++
++/**
++ * webkit_web_view_print_to_pdf:
++ * @web_view: a #WebKitWebView
++ * @page_width: paper width in points
++ * @page_height: paper height in points
++ * @margin_top: top margin in points
++ * @margin_right: right margin in points
++ * @margin_bottom: bottom margin in points
++ * @margin_left: left margin in points
++ * @cancellable: (nullable): a #GCancellable or %NULL
++ * @callback: (scope async): a #GAsyncReadyCallback
++ * @user_data: user data
++ *
++ * armbrowser: lays out the page for printing and renders it to PDF. Prints
++ * the frame that called window.print() while its request is pending,
++ * otherwise the main frame.
++ */
++void webkit_web_view_print_to_pdf(WebKitWebView* webView, double pageWidth, double pageHeight, double marginTop, double marginRight, double marginBottom, double marginLeft, GCancellable* cancellable, GAsyncReadyCallback callback, gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    GRefPtr<GTask> task = adoptGRef(g_task_new(webView, cancellable, callback, userData));
++    auto& page = getPage(webView);
++    RefPtr<WebFrameProxy> frame;
++    if (webView->priv->printFrameID)
++        frame = WebFrameProxy::webFrame(*webView->priv->printFrameID);
++    if (!frame)
++        frame = page.mainFrame();
++    const double contentWidth = pageWidth - marginLeft - marginRight;
++    const double contentHeight = pageHeight - marginTop - marginBottom;
++    if (!frame || contentWidth <= 0 || contentHeight <= 0) {
++        g_task_return_new_error_literal(task.get(), G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Nothing to print");
++        return;
++    }
++    // Раскладка — в пикселях CSS: 1 пункт = 96/72 пикселя.
++    constexpr double pixelsPerPoint = 96.0 / 72.0;
++    PrintInfo printInfo(1, contentWidth * pixelsPerPoint, contentHeight * pixelsPerPoint, WebCore::FloatBoxExtent(0, 0, 0, 0));
++    page.drawPagesToPDFForWPE(*frame, printInfo, WebCore::FloatSize(pageWidth, pageHeight), WebCore::FloatBoxExtent(marginTop, marginRight, marginBottom, marginLeft), [task = WTF::move(task)](RefPtr<WebCore::SharedBuffer>&& data) {
++        if (!data || !data->size()) {
++            g_task_return_new_error_literal(task.get(), G_IO_ERROR, G_IO_ERROR_FAILED, "Failed to print the page");
++            return;
++        }
++        g_task_return_pointer(task.get(), data->createGBytes().leakRef(), reinterpret_cast<GDestroyNotify>(g_bytes_unref));
++    });
++}
++
++/**
++ * webkit_web_view_print_to_pdf_finish:
++ * @web_view: a #WebKitWebView
++ * @result: a #GAsyncResult
++ * @error: return location for error or %NULL to ignore
++ *
++ * Returns: (transfer full): the PDF document, or %NULL on error.
++ */
++GBytes* webkit_web_view_print_to_pdf_finish(WebKitWebView* webView, GAsyncResult* result, GError** error)
++{
++    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), nullptr);
++    g_return_val_if_fail(g_task_is_valid(result, webView), nullptr);
++    return static_cast<GBytes*>(g_task_propagate_pointer(G_TASK(result), error));
++}
++#endif
++
+ gboolean webkit_web_view_get_tls_info(WebKitWebView* webView, GTlsCertificate** certificate, GTlsCertificateFlags* errors)
+ {
+     g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), FALSE);
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in b/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
+index 1d638eef..38353020 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
+@@ -793,6 +793,28 @@ webkit_web_view_get_tls_info                         (WebKitWebView
+                                                       GTlsCertificate          **certificate,
+                                                       GTlsCertificateFlags      *errors);
+ 
++#if PLATFORM(WPE)
++WEBKIT_API void
++webkit_web_view_print_to_pdf                         (WebKitWebView             *web_view,
++                                                      gdouble                    page_width,
++                                                      gdouble                    page_height,
++                                                      gdouble                    margin_top,
++                                                      gdouble                    margin_right,
++                                                      gdouble                    margin_bottom,
++                                                      gdouble                    margin_left,
++                                                      GCancellable              *cancellable,
++                                                      GAsyncReadyCallback        callback,
++                                                      gpointer                   user_data);
++
++WEBKIT_API GBytes *
++webkit_web_view_print_to_pdf_finish                  (WebKitWebView             *web_view,
++                                                      GAsyncResult              *result,
++                                                      GError                   **error);
++
++WEBKIT_API void
++webkit_web_view_print_request_done                   (WebKitWebView             *web_view);
++#endif
++
+ #if PLATFORM(GTK) || ENABLE(2022_GLIB_API)
+ WEBKIT_API void
+ webkit_web_view_get_snapshot                         (WebKitWebView             *web_view,
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h b/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
+index 72be0e92..2fd8c0be 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
+@@ -78,6 +78,9 @@ void webkitWebViewMakePermissionRequest(WebKitWebView*, WebKitPermissionRequest*
+ void webkitWebViewMakePolicyDecision(WebKitWebView*, WebKitPolicyDecisionType, WebKitPolicyDecision*);
+ void webkitWebViewMouseTargetChanged(WebKitWebView*, const WebKit::WebHitTestResultData&, OptionSet<WebKit::WebEventModifier>);
+ void webkitWebViewPrintFrame(WebKitWebView*, WebKit::WebFrameProxy*);
++#if PLATFORM(WPE) && USE(SKIA)
++void webkitWebViewPrintFrameWPE(WebKitWebView*, WebKit::WebFrameProxy&, CompletionHandler<void()>&&);
++#endif
+ WebKit::WebKitWebResourceLoadManager* webkitWebViewGetWebResourceLoadManager(WebKitWebView*);
+ void webkitWebViewResourceLoadStarted(WebKitWebView*, WebKitWebResource*, WebCore::ResourceRequest&&);
+ void webkitWebViewRunFileChooserRequest(WebKitWebView*, WebKitFileChooserRequest*);
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
+index 0655df5c..0ad36a7e 100644
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -16021,6 +16021,21 @@ void WebPageProxy::drawPagesForPrinting(WebFrameProxy& frame, const PrintInfo& p
+ }
+ #endif
+ 
++#if PLATFORM(WPE) && USE(SKIA)
++void WebPageProxy::drawPagesToPDFForWPE(WebFrameProxy& frame, const PrintInfo& printInfo, const FloatSize& paperSize, const FloatBoxExtent& paperMargin, CompletionHandler<void(RefPtr<SharedBuffer>&&)>&& callback)
++{
++    if (!hasRunningProcess()) {
++        callback({ });
++        return;
++    }
++    auto frameID = frame.frameID();
++    if (m_isPerformingDOMPrintOperation)
++        sendWithAsyncReplyToProcessContainingFrame(frameID, Messages::WebPage::DrawPagesToPDFForWPEDuringDOMPrintOperation(frameID, printInfo, paperSize, paperMargin), WTF::move(callback), IPC::SendOption::DispatchMessageEvenWhenWaitingForUnboundedSyncReply);
++    else
++        sendWithAsyncReplyToProcessContainingFrame(frameID, Messages::WebPage::DrawPagesToPDFForWPE(frameID, printInfo, paperSize, paperMargin), WTF::move(callback));
++}
++#endif
++
+ #if PLATFORM(COCOA)
+ 
+ void WebPageProxy::drawToPDF(const std::optional<FloatRect>& rect, bool allowTransparentBackground, CompletionHandler<void(RefPtr<SharedBuffer>&&)>&& callback)
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
+index 1bfa8247..66769e4d 100644
+--- a/Source/WebKit/UIProcess/WebPageProxy.h
++++ b/Source/WebKit/UIProcess/WebPageProxy.h
+@@ -1985,6 +1985,9 @@ public:
+ #elif PLATFORM(GTK)
+     void drawPagesForPrinting(WebFrameProxy&, const PrintInfo&, CompletionHandler<void(std::optional<WebCore::SharedMemoryHandle>&&, WebCore::ResourceError&&)>&&);
+ #endif
++#if PLATFORM(WPE) && USE(SKIA)
++    void drawPagesToPDFForWPE(WebFrameProxy&, const PrintInfo&, const WebCore::FloatSize& paperSize, const WebCore::FloatBoxExtent& paperMargin, CompletionHandler<void(RefPtr<WebCore::SharedBuffer>&&)>&&);
++#endif
+ 
+     const PageLoadState& NODELETE pageLoadState() const LIFETIME_BOUND;
+     PageLoadState& NODELETE pageLoadState() LIFETIME_BOUND;
+diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+index 979839e2..654028d7 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+@@ -489,6 +489,13 @@
+ #include <WebCore/FontRenderOptions.h>
+ #endif
+ 
++#if PLATFORM(WPE) && USE(SKIA)
++#include <WebCore/GraphicsContextSkia.h>
++#include <skia/core/SkCanvas.h>
++#include <skia/core/SkStream.h>
++#include <skia/docs/SkPDFDocument.h>
++#endif
++
+ #if USE(CG)
+ // FIXME: Move the CG-specific PDF painting code out of WebPage.cpp.
+ #include <WebCore/GraphicsContextCG.h>
+@@ -7257,6 +7264,58 @@ void WebPage::drawPagesForPrinting(FrameIdentifier frameID, const PrintInfo& pri
+ }
+ #endif
+ 
++#if PLATFORM(WPE) && USE(SKIA)
++// armbrowser: печать в WPE. Страница раскладывается для печати так же, как в
++// других портах (PrintContext), и каждая страница рисуется в PDF средствами
++// Skia. Размер бумаги и поля — в пунктах; printInfo — в пикселях CSS
++// (1 пункт = 96/72 пикселя CSS), поэтому холст PDF масштабируется на 72/96.
++void WebPage::drawPagesToPDFForWPE(FrameIdentifier frameID, const PrintInfo& printInfo, const FloatSize& paperSize, const FloatBoxExtent& paperMargin, CompletionHandler<void(RefPtr<WebCore::SharedBuffer>&&)>&& completionHandler)
++{
++    beginPrinting(frameID, printInfo);
++    RefPtr<WebCore::SharedBuffer> result;
++    {
++        PrintContextAccessScope scope { *this };
++        RefPtr printContext = m_printContext;
++        if (printContext && printContext->pageCount()) {
++            SkDynamicMemoryWStream stream;
++            SkPDF::Metadata metadata;
++            metadata.fCreator = "ARM Browser";
++            metadata.fProducer = "WPE WebKit";
++            metadata.fRasterDPI = 300;
++            // В сборке Skia нет кодеков JPEG: изображения сжимаются без потерь.
++            metadata.allowNoJpegs = true;
++            if (RefPtr frame = WebProcess::singleton().webFrame(frameID)) {
++                if (RefPtr coreFrame = frame->coreLocalFrame(); coreFrame && coreFrame->document())
++                    metadata.fTitle = SkString(coreFrame->document()->title().utf8().data());
++            }
++            auto document = SkPDF::MakeDocument(&stream, metadata);
++            constexpr float pointsPerPixel = 72.0f / 96.0f;
++            const float contentWidth = printInfo.availablePaperWidth;
++            for (size_t page = 0; document && page < printContext->pageCount(); ++page) {
++                SkCanvas* canvas = document->beginPage(paperSize.width(), paperSize.height());
++                if (!canvas)
++                    break;
++                canvas->translate(paperMargin.left(), paperMargin.top());
++                canvas->scale(pointsPerPixel, pointsPerPixel);
++                {
++                    GraphicsContextSkia context(*canvas, RenderingMode::Unaccelerated, RenderingPurpose::Unspecified);
++                    printContext->spoolPage(context, static_cast<int>(page), contentWidth);
++                }
++                document->endPage();
++            }
++            if (document) {
++                document->close();
++                auto data = stream.detachAsData();
++                if (data && data->size())
++                    result = WebCore::SharedBuffer::create(std::span<const uint8_t>(data->bytes(), data->size()));
++            }
++        }
++    }
++    endPrinting([] { });
++    completionHandler(WTF::move(result));
++}
++#endif
++
+ void WebPage::addResourceRequest(WebCore::ResourceLoaderIdentifier identifier, const WebCore::ResourceRequest& request, const DocumentLoader* loader, LocalFrame* frame)
+ {
+     bool isHTTPRequest = request.url().protocolIsInHTTPFamily();
+diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
+index cc441dfe..c08550bb 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.h
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
+@@ -1493,6 +1493,10 @@ public:
+     void drawPagesForPrinting(WebCore::FrameIdentifier, const PrintInfo&, CompletionHandler<void(std::optional<WebCore::SharedMemoryHandle>&&, WebCore::ResourceError&&)>&&);
+     void drawPagesForPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, const PrintInfo& printInfo, CompletionHandler<void(std::optional<WebCore::SharedMemoryHandle>&&, WebCore::ResourceError&&)>&& completionHandler) { drawPagesForPrinting(frameID, printInfo, WTF::move(completionHandler)); }
+ #endif
++#if PLATFORM(WPE) && USE(SKIA)
++    void drawPagesToPDFForWPE(WebCore::FrameIdentifier, const PrintInfo&, const WebCore::FloatSize& paperSize, const WebCore::FloatBoxExtent& paperMargin, CompletionHandler<void(RefPtr<WebCore::SharedBuffer>&&)>&&);
++    void drawPagesToPDFForWPEDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, const PrintInfo& printInfo, const WebCore::FloatSize& paperSize, const WebCore::FloatBoxExtent& paperMargin, CompletionHandler<void(RefPtr<WebCore::SharedBuffer>&&)>&& completionHandler) { drawPagesToPDFForWPE(frameID, printInfo, paperSize, paperMargin, WTF::move(completionHandler)); }
++#endif
+ 
+     // Starts the process of drawing the whole page to a snapshot.
+     // The completion is either error or rect of the content. If the nullopt rect was passed in, the snapshot rect is resolved from the content.
+diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
+index bffa81d3..c56836d9 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
+@@ -537,6 +537,10 @@ messages -> WebPage WantsAsyncDispatchMessage {
+     DrawPagesForPrinting(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error)
+     DrawPagesForPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
+ #endif
++#if PLATFORM(WPE) && USE(SKIA)
++    DrawPagesToPDFForWPE(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, WebCore::FloatSize paperSize, WebCore::FloatBoxExtent paperMargin) -> (RefPtr<WebCore::SharedBuffer> data)
++    DrawPagesToPDFForWPEDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, WebCore::FloatSize paperSize, WebCore::FloatBoxExtent paperMargin) -> (RefPtr<WebCore::SharedBuffer> data) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
++#endif
+ 
+     DrawToSnapshot(std::optional<WebCore::FloatRect> rect, bool allowTransparentBackground, WebKit::RemoteSnapshotIdentifier snapshotIdentifier) -> (std::optional<WebCore::IntSize> result)
+     DrawFrameToSnapshot(WebCore::FrameIdentifier frameID, WebCore::IntRect rect, WebKit::RemoteSnapshotIdentifier snapshotIdentifier) -> (bool success)
