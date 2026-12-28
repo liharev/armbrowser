@@ -31,8 +31,20 @@ NetworkSettings::NetworkSettings(QObject* parent)
     m_mode = static_cast<Mode>(qBound(0, group.readEntry("ProxyMode", int(SystemKde)), int(Custom)));
     m_customProxy = group.readEntry("CustomProxy", QString());
     m_directHosts = group.readEntry("DirectHosts", QStringList());
-    m_identity = static_cast<Identity>(qBound(0, group.readEntry("Identity", int(Safari)), int(CustomIdentity)));
+    m_identity = static_cast<Identity>(qBound(0, group.readEntry("Identity", int(WebKitLinux)), int(WebKitLinux)));
     m_customUserAgent = group.readEntry("CustomUserAgent", QString());
+    // До 0.8.0 браузер по умолчанию представлялся Safari на macOS. Видеокарта
+    // Mali, шрифты Linux и масштаб экрана 1,25 с этой строкой не сходятся, и
+    // защита от роботов (Ozon) считала браузер подделкой. Тех, кто не менял
+    // строку, переводим на честную «WebKit на Linux» — один раз.
+    if (group.readEntry("IdentityVersion", 0) < 2) {
+        if (m_identity == Safari)
+            m_identity = WebKitLinux;
+        KConfigGroup writable(KSharedConfig::openConfig(), QStringLiteral("Network"));
+        writable.writeEntry("Identity", int(m_identity));
+        writable.writeEntry("IdentityVersion", 2);
+        writable.sync();
+    }
 }
 
 void NetworkSettings::setIdentity(Identity identity)
@@ -61,6 +73,10 @@ QString NetworkSettings::userAgent() const
         if (!m_customUserAgent.isEmpty())
             return m_customUserAgent;
         [[fallthrough]];
+    case WebKitLinux:
+        // Как GNOME Web (тот же движок WPE/WebKitGTK): сайты узнают WebKit
+        // («Version/… Safari»), а система — Linux, как и есть на самом деле.
+        return QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15");
     case Safari:
         return QStringLiteral("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15");
     case Chrome:

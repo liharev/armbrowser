@@ -339,6 +339,7 @@ private:
     bool m_pageShown = false;
     bool m_insecure = false;
     QHash<QString, bool> m_pdfViews; // адрес PDF для просмотра → во фрейме
+    qint64 m_lastFramePdfMs = 0;     // когда PDF из фрейма ушёл в окно просмотра
     QVariantMap m_certError;
     GRef<GTlsCertificate> m_certErrorCertificate;
     QString m_certErrorHost;

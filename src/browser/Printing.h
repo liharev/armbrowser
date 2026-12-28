@@ -31,6 +31,8 @@ public:
     static Printing* create(QQmlEngine*, QJSEngine*);
 
     bool isAvailable() const;
+    // Закончить запрос window.print(), ничего не печатая.
+    static void finishPrintRequest(WebKitWebView* webView);
 
     // Напечатать страницу вкладки. domRequest — страница вызвала
     // window.print() и ждёт окончания (webkit_web_view_print_request_done).

@@ -33,7 +33,9 @@ public:
     enum Mode { SystemKde, NoProxy, Custom };
     Q_ENUM(Mode)
     // Порядок совпадает со списком в настройках.
-    enum Identity { Safari, Chrome, Firefox, Yandex, Opera, CustomIdentity };
+    // Значения хранятся в настройках числом: новые — только в конец.
+    // WebKitLinux — честная строка (движок WebKit, Linux), как у GNOME Web.
+    enum Identity { Safari, Chrome, Firefox, Yandex, Opera, CustomIdentity, WebKitLinux };
     Q_ENUM(Identity)
 
     Identity identity() const { return m_identity; }

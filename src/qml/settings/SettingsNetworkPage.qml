@@ -17,16 +17,19 @@ FormCard.FormCardPage {
         FormCard.FormComboBoxDelegate {
             text: i18nc("@label:listbox", "Представляться как")
             description: i18nc("@info", "Некоторые сервисы работают только с определёнными браузерами. Действует на страницы после их перезагрузки.")
+            textRole: "text"
+            valueRole: "value"
             model: [
-                i18nc("@item:inlistbox browser", "Safari (рекомендуется: тот же движок)"),
-                "Google Chrome",
-                "Mozilla Firefox",
-                i18nc("@item:inlistbox browser", "Яндекс Браузер"),
-                "Opera",
-                i18nc("@item:inlistbox", "Своя строка"),
+                { text: i18nc("@item:inlistbox browser", "WebKit на Linux (рекомендуется: как есть)"), value: NetworkSettings.WebKitLinux },
+                { text: i18nc("@item:inlistbox browser", "Safari на macOS"), value: NetworkSettings.Safari },
+                { text: "Google Chrome", value: NetworkSettings.Chrome },
+                { text: "Mozilla Firefox", value: NetworkSettings.Firefox },
+                { text: i18nc("@item:inlistbox browser", "Яндекс Браузер"), value: NetworkSettings.Yandex },
+                { text: "Opera", value: NetworkSettings.Opera },
+                { text: i18nc("@item:inlistbox", "Своя строка"), value: NetworkSettings.CustomIdentity },
             ]
-            currentIndex: NetworkSettings.identity
-            onActivated: index => NetworkSettings.identity = index
+            Component.onCompleted: currentIndex = indexOfValue(NetworkSettings.identity)
+            onActivated: NetworkSettings.identity = currentValue
         }
         FormCard.FormDelegateSeparator { visible: customAgent.visible }
         FormCard.FormTextFieldDelegate {

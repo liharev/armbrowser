@@ -242,6 +242,27 @@ WebKitWebView* WebEngine::createWebView()
         webkit_user_content_manager_add_script(userContent.get(), script);
         webkit_user_script_unref(script);
     }
+    // Редакторы документов (Яндекс Документы — редактор на volga.yandex.ru,
+    // Google Документы) выбирают способ печати по строке браузера: для
+    // Safari Яндекс сразу скачивает PDF, а Google пытается открыть окно и
+    // ничего не показывает. Для Chrome и Firefox они загружают PDF в скрытый
+    // фрейм и вызывают print() — браузер открывает такой PDF в окне просмотра
+    // с диалогом печати (как форма печати в Firefox). Поэтому скриптам этих
+    // редакторов показываем Chrome на Linux; заголовок User-Agent не меняется.
+    {
+        static const char kEditorsUa[] = R"JS((function () {
+  const ua = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36';
+  Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => ua, configurable: true });
+  Object.defineProperty(Navigator.prototype, 'appVersion', { get: () => ua.slice(8), configurable: true });
+  Object.defineProperty(Navigator.prototype, 'vendor', { get: () => 'Google Inc.', configurable: true });
+  Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'Linux x86_64', configurable: true });
+})();)JS";
+        static const char* const kEditorSites[] = { "https://docs.yandex.ru/*", "https://volga.yandex.ru/*", "https://docs.google.com/*", nullptr };
+        WebKitUserScript* script = webkit_user_script_new(kEditorsUa, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kEditorSites, nullptr);
+        webkit_user_content_manager_add_script(userContent.get(), script);
+        webkit_user_script_unref(script);
+    }
     // Отладка вёрстки (ARMBROWSER_DEBUG_LAYOUT=1 вместе с
     // ARMBROWSER_DEBUG_CONSOLE=1): размеры области просмотра каждой
     // страницы и фрейма — в журнал. Только адрес сайта и путь, без

@@ -80,6 +80,11 @@ Printing::Printing(QObject* parent)
 {
 }
 
+void Printing::finishPrintRequest(WebKitWebView* webView)
+{
+    finishDomRequest(webView, true);
+}
+
 bool Printing::isAvailable() const
 {
     return printToPdf() && printToPdfFinish();

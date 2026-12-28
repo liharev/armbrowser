@@ -29,6 +29,7 @@
 
 #include "WebEngine.h"
 #include "adblock/AdBlocker.h"
+#include "browser/Printing.h"
 #include "browser/SitePermissions.h"
 #include "browser/UrlUtils.h"
 
@@ -404,7 +405,15 @@ void ArmWebView::connectSignals()
     g_signal_connect_swapped(wv, "notify::camera-capture-state", G_CALLBACK(onNotifyCapture), this);
     // window.print() — сигнал патча движка 0010 (в старом движке его нет).
     if (g_signal_lookup("print-requested", WEBKIT_TYPE_WEB_VIEW)) {
-        g_signal_connect(wv, "print-requested", G_CALLBACK(+[](WebKitWebView*, ArmWebView* self) -> gboolean {
+        g_signal_connect(wv, "print-requested", G_CALLBACK(+[](WebKitWebView* webView, ArmWebView* self) -> gboolean {
+            // Сайт загрузил PDF в скрытый фрейм и печатает этот фрейм. PDF уже
+            // открыт в окне просмотра с диалогом печати, а во фрейме пусто —
+            // второй диалог для пустой страницы не нужен.
+            if (QDateTime::currentMSecsSinceEpoch() - self->m_lastFramePdfMs < 30000) {
+                qInfo("armbrowser: печать фрейма с PDF — печатает окно просмотра");
+                Printing::finishPrintRequest(webView);
+                return TRUE;
+            }
             Q_EMIT self->printRequested();
             return TRUE;
         }), this);
@@ -1332,7 +1341,10 @@ gboolean ArmWebView::onDecidePolicy(WebKitWebView* webView, WebKitPolicyDecision
         if (attachment)
             return FALSE; // явная загрузка файла
         const QString uri = QString::fromUtf8(webkit_uri_response_get_uri(r));
-        self->m_pdfViews.insert(uri, !webkit_response_policy_decision_is_main_frame_main_resource(response));
+        const bool subframe = !webkit_response_policy_decision_is_main_frame_main_resource(response);
+        self->m_pdfViews.insert(uri, subframe);
+        if (subframe)
+            self->m_lastFramePdfMs = QDateTime::currentMSecsSinceEpoch();
         webkit_policy_decision_download(decision);
         return TRUE;
     }
