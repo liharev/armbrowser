@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "webview/ArmWebView.h"
+
 #include <QObject>
+#include <QWindow>
 #include <QtQml/qqmlregistration.h>
 
-class ArmWebView;
 class QJSEngine;
 class QPrinter;
 class QQmlEngine;
-class QWindow;
 
 // Печать.
 //

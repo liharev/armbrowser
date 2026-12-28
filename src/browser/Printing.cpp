@@ -138,10 +138,10 @@ void Printing::printView(ArmWebView* view, bool domRequest)
                 return;
             }
             gsize size = 0;
-            const char* data = static_cast<const char*>(g_bytes_get_data(bytes, &size));
+            const char* pdf = static_cast<const char*>(g_bytes_get_data(bytes, &size));
             QTemporaryFile file(spoolDir() + QStringLiteral("/page-XXXXXX.pdf"));
             file.setAutoRemove(false);
-            if (!file.open() || file.write(data, qint64(size)) != qint64(size)) {
+            if (!file.open() || file.write(pdf, qint64(size)) != qint64(size)) {
                 g_bytes_unref(bytes);
                 Q_EMIT Printing::instance()->finished(QCoreApplication::translate("Printing", "Не удалось записать файл для печати."));
                 return;
