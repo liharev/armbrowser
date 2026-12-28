@@ -28,7 +28,7 @@ Kirigami.ApplicationWindow {
 
     onClosing: destroy()
 
-    function print() {
+    function printDocument() {
         Printing.printPdf(viewer.path, viewer.documentTitle, viewer);
     }
 
@@ -47,7 +47,7 @@ Kirigami.ApplicationWindow {
                 icon.name: "document-print"
                 text: i18nc("@action:button", "Печать…")
                 shortcut: StandardKey.Print
-                onTriggered: viewer.print()
+                onTriggered: viewer.printDocument()
             },
             Kirigami.Action {
                 icon.name: "document-save-as"
@@ -113,6 +113,6 @@ Kirigami.ApplicationWindow {
 
     Component.onCompleted: {
         if (printNow)
-            Qt.callLater(viewer.print);
+            Qt.callLater(viewer.printDocument);
     }
 }
