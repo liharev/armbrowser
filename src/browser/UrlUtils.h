@@ -28,6 +28,9 @@ public:
     void setSearchTemplate(const QString&);
 
     static bool looksLikeAddress(const QString& input);
+    // Для журнала: только схема и сайт («https docs.example.ru», «blob
+    // docs.example.ru»), без пути и параметров адреса.
+    static QString originForLog(const QString& uri);
 
 Q_SIGNALS:
     void searchTemplateChanged();

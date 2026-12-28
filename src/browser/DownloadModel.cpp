@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DownloadModel.h"
+#include "UrlUtils.h"
 
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -168,11 +169,23 @@ void DownloadModel::add(WebKitDownload* download)
     Q_EMIT activeChanged();
 }
 
+static void logDownload(WebKitDownload* download, const char* suggested, const char* where)
+{
+    WebKitURIRequest* request = webkit_download_get_request(download);
+    WebKitURIResponse* response = webkit_download_get_response(download);
+    const char* mime = response ? webkit_uri_response_get_mime_type(response) : nullptr;
+    const QString ext = QFileInfo(QString::fromUtf8(suggested ? suggested : "")).suffix().toLower();
+    qInfo("armbrowser: загрузка: %s, тип %s, расширение %s — %s",
+        qPrintable(UrlUtils::originForLog(request ? QString::fromUtf8(webkit_uri_request_get_uri(request)) : QString())),
+        mime ? mime : "-", ext.isEmpty() ? "-" : qPrintable(ext), where);
+}
+
 void DownloadModel::addForViewing(WebKitDownload* download, bool printNow)
 {
     g_object_ref(download);
     g_object_set_data(G_OBJECT(download), "armbrowser-print-now", GINT_TO_POINTER(printNow ? 1 : 0));
     g_signal_connect(download, "decide-destination", G_CALLBACK(+[](WebKitDownload* d, const char* suggested, gpointer) -> gboolean {
+        logDownload(d, suggested, "в окно просмотра PDF");
         QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/pdf");
         QDir().mkpath(dir);
         QString name = suggested ? QString::fromUtf8(suggested) : QString();
@@ -238,6 +251,7 @@ QString DownloadModel::uniquePath(const QString& dir, const QString& fileName)
 
 gboolean DownloadModel::onDecideDestination(WebKitDownload* download, const char* suggested, DownloadModel* self)
 {
+    logDownload(download, suggested, "в «Загрузки»");
     const int row = self->indexOf(download);
     QString dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     if (dir.isEmpty())

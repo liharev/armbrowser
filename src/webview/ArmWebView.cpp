@@ -30,6 +30,7 @@
 #include "WebEngine.h"
 #include "adblock/AdBlocker.h"
 #include "browser/SitePermissions.h"
+#include "browser/UrlUtils.h"
 
 #include <KConfigGroup>
 #include <KSharedConfig>
@@ -1311,17 +1312,25 @@ gboolean ArmWebView::onDecidePolicy(WebKitWebView* webView, WebKitPolicyDecision
         auto* response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
         WebKitURIResponse* r = webkit_response_policy_decision_get_response(response);
         const char* mime = webkit_uri_response_get_mime_type(r);
-        if (g_strcmp0(mime, "application/pdf") != 0 && g_strcmp0(mime, "application/x-pdf") != 0)
-            return FALSE;
+        bool attachment = false;
         if (SoupMessageHeaders* headers = webkit_uri_response_get_http_headers(r)) {
             char* disposition = nullptr;
             if (soup_message_headers_get_content_disposition(headers, &disposition, nullptr)) {
-                const bool attachment = g_ascii_strcasecmp(disposition, "attachment") == 0;
+                attachment = g_ascii_strcasecmp(disposition, "attachment") == 0;
                 g_free(disposition);
-                if (attachment)
-                    return FALSE; // явная загрузка файла
             }
         }
+        // Для разбора загрузок с сайтов (печать в документах и т. п.) — без
+        // пути и параметров адреса.
+        if (!webkit_response_policy_decision_is_mime_type_supported(response)) {
+            qInfo("armbrowser: ответ не для показа: %s, тип %s%s, %s", qPrintable(UrlUtils::originForLog(QString::fromUtf8(webkit_uri_response_get_uri(r)))),
+                mime ? mime : "-", attachment ? ", вложение" : "",
+                webkit_response_policy_decision_is_main_frame_main_resource(response) ? "страница" : "фрейм");
+        }
+        if (g_strcmp0(mime, "application/pdf") != 0 && g_strcmp0(mime, "application/x-pdf") != 0)
+            return FALSE;
+        if (attachment)
+            return FALSE; // явная загрузка файла
         const QString uri = QString::fromUtf8(webkit_uri_response_get_uri(r));
         self->m_pdfViews.insert(uri, !webkit_response_policy_decision_is_main_frame_main_resource(response));
         webkit_policy_decision_download(decision);

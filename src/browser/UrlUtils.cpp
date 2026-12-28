@@ -80,6 +80,16 @@ QUrl UrlUtils::fromUserInput(const QString& rawInput) const
     return QUrl(QString(m_searchTemplate).replace(QLatin1String("%s"), query));
 }
 
+QString UrlUtils::originForLog(const QString& uri)
+{
+    const QUrl url(uri);
+    if (url.scheme() == QLatin1String("blob") || url.scheme() == QLatin1String("data")) {
+        const QUrl inner(url.path());
+        return url.scheme() + QLatin1Char(' ') + (inner.host().isEmpty() ? QStringLiteral("-") : inner.host());
+    }
+    return url.scheme() + QLatin1Char(' ') + (url.host().isEmpty() ? QStringLiteral("-") : url.host());
+}
+
 QUrl UrlUtils::fromAddressBarInput(const QString& input) const
 {
     const QString fixed = LayoutFix::correct(input);
