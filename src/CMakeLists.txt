@@ -79,7 +79,7 @@ target_compile_definitions(armbrowser PRIVATE
 target_link_libraries(armbrowser PRIVATE
     Qt6::Core Qt6::DBus Qt6::Network Qt6::Gui Qt6::GuiPrivate Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::OpenGL Qt6::PrintSupport
     KF6::CoreAddons KF6::I18n KF6::ConfigCore
-    PkgConfig::WPE PkgConfig::EPOXY PkgConfig::HUNSPELL
+    PkgConfig::WPE PkgConfig::EPOXY PkgConfig::HUNSPELL ZLIB::ZLIB
 )
 
 # Библиотеки движка лежат вне стандартных путей.

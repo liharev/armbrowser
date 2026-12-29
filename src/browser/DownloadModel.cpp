@@ -15,6 +15,7 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <zlib.h>
 
 DownloadModel* DownloadModel::instance()
 {
@@ -169,6 +170,60 @@ void DownloadModel::add(WebKitDownload* download)
     Q_EMIT activeChanged();
 }
 
+// PDF просит напечатать себя при открытии: /OpenAction с печатью (скрипт
+// print() или именованное действие Print). Так делают Google Документы и
+// Таблицы для Firefox и Safari: «Печать» скачивает такой PDF, а Firefox
+// открывает его в своём просмотрщике (pdf.js), и тот сразу показывает диалог
+// печати. Скрипт может лежать в сжатом потоке — небольшие потоки
+// распаковываем.
+static bool pdfRequestsPrint(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > (256 << 20))
+        return false;
+    const QByteArray head = file.read(5);
+    if (head != "%PDF-")
+        return false;
+    file.seek(0);
+    const QByteArray data = file.readAll();
+    if (!data.contains("/OpenAction") && !data.contains("/JavaScript"))
+        return false;
+    auto mentionsPrint = [](const QByteArray& text) {
+        return text.contains("print(") || text.contains("print (") || text.contains("/N /Print") || text.contains("/N/Print");
+    };
+    if (mentionsPrint(data))
+        return true;
+    // Сжатые потоки (FlateDecode) до 256 КБ.
+    qsizetype pos = 0;
+    while ((pos = data.indexOf("stream", pos)) >= 0) {
+        qsizetype start = pos + 6;
+        if (start < data.size() && data.at(start) == '\r')
+            ++start;
+        if (start < data.size() && data.at(start) == '\n')
+            ++start;
+        const qsizetype end = data.indexOf("endstream", start);
+        if (end < 0)
+            break;
+        pos = end + 9;
+        if (end - start <= 0 || end - start > (256 << 10) || data.mid(qMax<qsizetype>(0, start - 300), 300).indexOf("FlateDecode") < 0)
+            continue;
+        z_stream zs {};
+        if (inflateInit(&zs) != Z_OK)
+            continue;
+        QByteArray out(1 << 20, Qt::Uninitialized);
+        zs.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(data.constData() + start));
+        zs.avail_in = uInt(end - start);
+        zs.next_out = reinterpret_cast<Bytef*>(out.data());
+        zs.avail_out = uInt(out.size());
+        inflate(&zs, Z_SYNC_FLUSH);
+        out.truncate(out.size() - qsizetype(zs.avail_out));
+        inflateEnd(&zs);
+        if (mentionsPrint(out))
+            return true;
+    }
+    return false;
+}
+
 static void logDownload(WebKitDownload* download, const char* suggested, const char* where)
 {
     WebKitURIRequest* request = webkit_download_get_request(download);
@@ -204,7 +259,7 @@ void DownloadModel::addForViewing(WebKitDownload* download, bool printNow)
         if (path && !g_object_get_data(G_OBJECT(d), "armbrowser-failed")) {
             const QString file = QString::fromUtf8(path);
             Q_EMIT self->pdfReady(file, QFileInfo(file).completeBaseName(),
-                GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "armbrowser-print-now")) != 0);
+                GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "armbrowser-print-now")) != 0 || pdfRequestsPrint(file));
         }
         g_object_unref(d);
     }), this);
@@ -293,6 +348,13 @@ void DownloadModel::onFinished(WebKitDownload* download, DownloadModel* self)
         item.state = Finished;
         item.progress = 1;
         self->save();
+        // Как Firefox: PDF, который просит печать при открытии, сразу
+        // открывается в окне просмотра с диалогом печати (файл остаётся в
+        // «Загрузках»).
+        if (!item.path.isEmpty() && pdfRequestsPrint(item.path)) {
+            qInfo("armbrowser: скачанный PDF просит печать при открытии — окно просмотра с печатью");
+            Q_EMIT self->pdfReady(item.path, QFileInfo(item.path).completeBaseName(), true);
+        }
     }
     self->changed(row);
 }

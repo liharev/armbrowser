@@ -55,14 +55,18 @@ SiteIdentity* SiteIdentity::create(QQmlEngine*, QJSEngine*)
 
 QList<SiteIdentity::Rule> SiteIdentity::builtinRules()
 {
-    // Редакторы документов печатают через скрытый фрейм только для Chrome и
-    // Firefox; для Safari Яндекс скачивает PDF, Google не печатает.
+    // Яндекс Документы печатают через скрытый фрейм только для Chrome (для
+    // Safari — скачивают PDF без печати).
     // Telegram для «OS X» рисует эмодзи системным шрифтом Apple, которого в
     // Linux нет.
     return {
         { QStringLiteral("docs.yandex.ru"), Chrome, Desktop, Linux, true },
         { QStringLiteral("volga.yandex.ru"), Chrome, Desktop, Linux, true },
-        { QStringLiteral("docs.google.com"), Chrome, Desktop, Linux, true },
+        // Google — как Firefox: «Печать» скачивает PDF с командой печати при
+        // открытии, и браузер открывает его с диалогом печати. Для Chrome
+        // Google ждёт его встроенный просмотрщик PDF и через несколько минут
+        // печатает экран страницы.
+        { QStringLiteral("docs.google.com"), Firefox, Desktop, Linux, true },
         { QStringLiteral("web.telegram.org"), WebKit, Desktop, Linux, true },
     };
 }
