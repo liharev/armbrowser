@@ -27,12 +27,38 @@ FormCard.FormCardPage {
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormSpinBoxDelegate {
+            visible: Resources.littleCoresAvailable === 0
             label: i18nc("@label:spinbox", "Ядер процессора")
             from: 1
-            to: 8
+            to: Math.max(1, Resources.bigCoresAvailable)
             value: Resources.cpuCores
             onValueChanged: if (value !== Resources.cpuCores) Resources.cpuCores = value
         }
+        FormCard.FormSpinBoxDelegate {
+            visible: Resources.littleCoresAvailable > 0
+            label: i18nc("@label:spinbox", "Быстрых ядер")
+            from: 1
+            to: Math.max(1, Resources.bigCoresAvailable)
+            value: Resources.bigCores
+            textFromValue: (v, locale) => i18nc("@item:valuesuffix %1 cores %2 available", "%1 из %2", v, Resources.bigCoresAvailable)
+            valueFromText: (text, locale) => parseInt(text)
+            onValueChanged: if (value !== Resources.bigCores) Resources.bigCores = value
+        }
+        FormCard.FormDelegateSeparator { visible: Resources.littleCoresAvailable > 0 }
+        FormCard.FormSpinBoxDelegate {
+            visible: Resources.littleCoresAvailable > 0
+            label: i18nc("@label:spinbox", "Медленных ядер")
+            from: 1
+            to: Math.max(1, Resources.littleCoresAvailable)
+            value: Resources.littleCores
+            textFromValue: (v, locale) => i18nc("@item:valuesuffix %1 cores %2 available", "%1 из %2", v, Resources.littleCoresAvailable)
+            valueFromText: (text, locale) => parseInt(text)
+            onValueChanged: if (value !== Resources.littleCores) Resources.littleCores = value
+        }
+    }
+    FormCard.FormSectionText {
+        visible: Resources.littleCoresAvailable > 0
+        text: i18nc("@info", "Открытая вкладка и интерфейс работают на быстрых ядрах, фоновые вкладки — на медленных, вкладки со звуком и звонками — на тех и других.")
     }
 
     FormCard.FormHeader {

@@ -101,6 +101,64 @@ ResourceManager* ResourceManager::create(QQmlEngine*, QJSEngine*)
     return manager;
 }
 
+// Медленные ядра процессора: у RK3588 это четыре Cortex-A55 (0–3) при
+// четырёх Cortex-A76 (4–7). Определяем по cpu_capacity, а без неё — по
+// наибольшей частоте; на одинаковых ядрах набор пуст и ничего не меняется.
+static const QList<int>& littleCpus()
+{
+    static const QList<int> cpus = [] {
+        QMap<int, int> capacity;
+        const int count = int(sysconf(_SC_NPROCESSORS_CONF));
+        for (int cpu = 0; cpu < count; ++cpu) {
+            const QString base = QStringLiteral("/sys/devices/system/cpu/cpu%1/").arg(cpu);
+            QFile file(base + QStringLiteral("cpu_capacity"));
+            if (!file.open(QIODevice::ReadOnly)) {
+                file.setFileName(base + QStringLiteral("cpufreq/cpuinfo_max_freq"));
+                if (!file.open(QIODevice::ReadOnly))
+                    continue;
+            }
+            capacity.insert(cpu, file.readAll().trimmed().toInt());
+        }
+        QList<int> little;
+        if (capacity.isEmpty())
+            return little;
+        int low = INT_MAX, high = 0;
+        for (int value : std::as_const(capacity)) {
+            low = qMin(low, value);
+            high = qMax(high, value);
+        }
+        if (low <= 0 || high <= low * 5 / 4)
+            return little; // ядра одинаковые
+        for (auto it = capacity.cbegin(); it != capacity.cend(); ++it) {
+            if (it.value() == low)
+                little << it.key();
+        }
+        QStringList names;
+        for (int cpu : std::as_const(little))
+            names << QString::number(cpu);
+        qInfo("armbrowser: фоновые вкладки — на медленных ядрах %s", qPrintable(names.join(QLatin1Char(','))));
+        return little;
+    }();
+    return cpus;
+}
+
+static QList<int> allCpus()
+{
+    QList<int> cpus;
+    const int count = int(sysconf(_SC_NPROCESSORS_CONF));
+    for (int cpu = 0; cpu < count && cpu < CPU_SETSIZE; ++cpu)
+        cpus << cpu;
+    return cpus;
+}
+
+static QList<int> bigCpus()
+{
+    QList<int> cpus = allCpus();
+    for (int cpu : littleCpus())
+        cpus.removeAll(cpu);
+    return cpus;
+}
+
 ResourceManager::ResourceManager(QObject* parent)
     : QObject(parent)
 {
@@ -128,6 +186,7 @@ void ResourceManager::initialize()
     if (!m_cgroup.setup(limits()))
         qWarning("Менеджер ресурсов: cgroups недоступны (%s); используется резервный режим",
             qPrintable(m_cgroup.lastError()));
+    pinBrowserProcesses();
     m_lastTick = QDateTime::currentDateTimeUtc();
     m_timer.start();
 }
@@ -154,7 +213,16 @@ void ResourceManager::loadSettings()
 {
     KConfigGroup group(KSharedConfig::openConfig(), QStringLiteral("Resources"));
     m_memoryBudgetPercent = qBound(10, group.readEntry("MemoryBudgetPercent", 40), 90);
-    m_cpuCores = qBound(1, group.readEntry("CpuCores", 6), QThread::idealThreadCount());
+    m_cpuCores = qBound(1, group.readEntry("CpuCores", QThread::idealThreadCount()), QThread::idealThreadCount());
+    // Раньше задавалось только общее число ядер (квота времени): переносим его
+    // в быстрые ядра и остаток — в медленные.
+    const int big = int(bigCpus().size()), little = int(littleCpus().size());
+    if (little) {
+        const int oldCores = group.readEntry("CpuCores", big + little);
+        m_bigCores = qBound(1, group.readEntry("BigCores", qMin(big, oldCores)), big);
+        m_littleCores = qBound(1, group.readEntry("LittleCores", qMax(1, oldCores - big)), little);
+        m_cpuCores = m_bigCores + m_littleCores;
+    }
     m_freezeAfterMinutes = qBound(1, group.readEntry("FreezeAfterMinutes", 5), 240);
     m_unloadAfterMinutes = qBound(2, group.readEntry("UnloadAfterMinutes", 30), 24 * 60);
     m_systemReserve = quint64(qMax(128, group.readEntry("SystemReserveMiB", 800))) * MiB;
@@ -169,6 +237,10 @@ void ResourceManager::saveSettings()
     KConfigGroup group(KSharedConfig::openConfig(), QStringLiteral("Resources"));
     group.writeEntry("MemoryBudgetPercent", m_memoryBudgetPercent);
     group.writeEntry("CpuCores", m_cpuCores);
+    if (!littleCpus().isEmpty()) {
+        group.writeEntry("BigCores", m_bigCores);
+        group.writeEntry("LittleCores", m_littleCores);
+    }
     group.writeEntry("FreezeAfterMinutes", m_freezeAfterMinutes);
     group.writeEntry("UnloadAfterMinutes", m_unloadAfterMinutes);
     group.sync();
@@ -183,7 +255,8 @@ CgroupScope::Limits ResourceManager::limits() const
 {
     CgroupScope::Limits l;
     l.memoryHighBytes = memoryCapBytes();
-    l.cpuCores = m_cpuCores;
+    // Ядра ограничиваются привязкой процессов к ним, а не квотой времени.
+    l.cpuCores = 0;
     l.cpuWeight = 50;
     return l;
 }
@@ -204,13 +277,35 @@ void ResourceManager::setMemoryBudgetPercent(int value)
     Q_EMIT settingsChanged();
 }
 
+void ResourceManager::setBigCores(int value)
+{
+    value = qBound(1, value, qMax(1, bigCoresAvailable()));
+    if (littleCpus().isEmpty() || value == m_bigCores)
+        return;
+    m_bigCores = value;
+    applyCpuSettings();
+    saveSettings();
+    Q_EMIT settingsChanged();
+}
+
+void ResourceManager::setLittleCores(int value)
+{
+    value = qBound(1, value, qMax(1, littleCoresAvailable()));
+    if (littleCpus().isEmpty() || value == m_littleCores)
+        return;
+    m_littleCores = value;
+    applyCpuSettings();
+    saveSettings();
+    Q_EMIT settingsChanged();
+}
+
 void ResourceManager::setCpuCores(int value)
 {
     value = qBound(1, value, QThread::idealThreadCount());
-    if (value == m_cpuCores)
+    if (!littleCpus().isEmpty() || value == m_cpuCores)
         return;
     m_cpuCores = value;
-    m_cgroup.applyLimits(limits());
+    applyCpuSettings();
     saveSettings();
     Q_EMIT settingsChanged();
 }
@@ -405,6 +500,10 @@ void ResourceManager::tick()
     const double dt = qMax(0.001, m_lastTick.msecsTo(now) / 1000.0);
     m_lastTick = now;
     ++m_tickCount;
+    // Сетевой процесс перезапускается (восстановление соединения) — раз в
+    // полминуты проверяем привязку к ядрам заново.
+    if (m_tickCount % 30 == 1)
+        pinBrowserProcesses();
 
     sampleSystem(dt);
     sampleGroups(dt);
@@ -671,72 +770,92 @@ static bool keepAwake(const TabModel::Tab& tab, const ArmWebView* view)
         || SitePermissions::instance()->keepActive(tab.url);
 }
 
-// Медленные ядра процессора: у RK3588 это четыре Cortex-A55 (0–3) при
-// четырёх Cortex-A76 (4–7). Определяем по cpu_capacity, а без неё — по
-// наибольшей частоте; на одинаковых ядрах набор пуст и ничего не меняется.
-static const QList<int>& littleCpus()
+int ResourceManager::bigCoresAvailable() const
 {
-    static const QList<int> cpus = [] {
-        QMap<int, int> capacity;
-        const int count = int(sysconf(_SC_NPROCESSORS_CONF));
-        for (int cpu = 0; cpu < count; ++cpu) {
-            const QString base = QStringLiteral("/sys/devices/system/cpu/cpu%1/").arg(cpu);
-            QFile file(base + QStringLiteral("cpu_capacity"));
-            if (!file.open(QIODevice::ReadOnly)) {
-                file.setFileName(base + QStringLiteral("cpufreq/cpuinfo_max_freq"));
-                if (!file.open(QIODevice::ReadOnly))
-                    continue;
-            }
-            capacity.insert(cpu, file.readAll().trimmed().toInt());
-        }
-        QList<int> little;
-        if (capacity.isEmpty())
-            return little;
-        int low = INT_MAX, high = 0;
-        for (int value : std::as_const(capacity)) {
-            low = qMin(low, value);
-            high = qMax(high, value);
-        }
-        if (low <= 0 || high <= low * 5 / 4)
-            return little; // ядра одинаковые
-        for (auto it = capacity.cbegin(); it != capacity.cend(); ++it) {
-            if (it.value() == low)
-                little << it.key();
-        }
-        QStringList names;
-        for (int cpu : std::as_const(little))
-            names << QString::number(cpu);
-        qInfo("armbrowser: фоновые вкладки — на медленных ядрах %s", qPrintable(names.join(QLatin1Char(','))));
-        return little;
-    }();
-    return cpus;
+    return int(bigCpus().size());
 }
 
-// Фоновые вкладки — на медленные ядра, чтобы скрипты в фоне не отнимали
-// быстрые ядра у открытой вкладки и интерфейса. Привязка ставится каждому
-// потоку процесса; новые потоки наследуют её от создающих.
-void ResourceManager::setGroupLittleCores(Group& group, bool little)
+int ResourceManager::littleCoresAvailable() const
 {
-    if (group.littleCores == little || littleCpus().isEmpty() || group.pid <= 0)
-        return;
+    return int(littleCpus().size());
+}
+
+// Ядра для процессов браузера. Быстрые — открытой вкладке и интерфейсу,
+// медленные — фоновым вкладкам; вкладкам со звуком и звонками — те и другие.
+// Берутся первые N ядер каждого вида. На одинаковых ядрах всем — одни и те же
+// m_cpuCores ядер.
+QList<int> ResourceManager::cpusFor(CpuSet set) const
+{
+    if (littleCpus().isEmpty())
+        return allCpus().mid(0, qMax(1, m_cpuCores));
+    const QList<int> big = bigCpus().mid(0, qMax(1, m_bigCores));
+    const QList<int> little = littleCpus().mid(0, qMax(1, m_littleCores));
+    switch (set) {
+    case ForegroundCpus:
+        return big;
+    case BackgroundCpus:
+        return little;
+    case AllCpus:
+        return big + little;
+    }
+    return big + little;
+}
+
+// Привязка ставится каждому потоку процесса; новые потоки наследуют её от
+// создающих.
+static bool setProcessCpus(int pid, const QList<int>& cpus)
+{
+    if (pid <= 0 || cpus.isEmpty())
+        return false;
     cpu_set_t set;
     CPU_ZERO(&set);
-    if (little) {
-        for (int cpu : littleCpus())
-            CPU_SET(cpu, &set);
-    } else {
-        const int count = int(sysconf(_SC_NPROCESSORS_CONF));
-        for (int cpu = 0; cpu < count && cpu < CPU_SETSIZE; ++cpu)
-            CPU_SET(cpu, &set);
-    }
+    for (int cpu : cpus)
+        CPU_SET(cpu, &set);
     int changed = 0;
-    const QStringList threads = QDir(QStringLiteral("/proc/%1/task").arg(group.pid)).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    const QStringList threads = QDir(QStringLiteral("/proc/%1/task").arg(pid)).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString& tid : threads) {
         if (sched_setaffinity(tid.toInt(), sizeof(set), &set) == 0)
             ++changed;
     }
-    if (changed)
-        group.littleCores = little;
+    return changed > 0;
+}
+
+void ResourceManager::setGroupCpus(Group& group, CpuSet set)
+{
+    if (group.cpuSet == set)
+        return;
+    if (setProcessCpus(group.pid, cpusFor(set)))
+        group.cpuSet = set;
+}
+
+// Интерфейс — на быстрых ядрах, сетевой процесс — на всех выбранных.
+void ResourceManager::pinBrowserProcesses()
+{
+    setProcessCpus(getpid(), cpusFor(ForegroundCpus));
+    const QString self = QString::number(getpid());
+    const QStringList entries = QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString& entry : entries) {
+        bool ok = false;
+        const int pid = entry.toInt(&ok);
+        if (!ok)
+            continue;
+        const QByteArray stat = readFile(QStringLiteral("/proc/%1/stat").arg(pid));
+        const qsizetype close = stat.lastIndexOf(')');
+        if (close < 0 || !stat.mid(stat.indexOf('(') + 1, close - stat.indexOf('(') - 1).startsWith("WPENetworkProce"))
+            continue;
+        const QList<QByteArray> fields = stat.mid(close + 2).split(' ');
+        if (fields.size() > 1 && fields.at(1) == self.toLatin1())
+            setProcessCpus(pid, cpusFor(AllCpus));
+    }
+}
+
+void ResourceManager::applyCpuSettings()
+{
+    m_cpuCores = littleCpus().isEmpty() ? qMax(1, m_cpuCores) : int(cpusFor(AllCpus).size());
+    for (Group& g : m_groups)
+        g.cpuSet = -1; // переназначить при следующем проходе политики
+    pinBrowserProcesses();
+    applyPolicy();
 }
 
 void ResourceManager::applyPolicy()
@@ -796,7 +915,7 @@ void ResourceManager::applyPolicy()
         for (int uid : std::as_const(g.uids))
             media = media || mediaUids.contains(uid);
         if (!freeze)
-            setGroupLittleCores(g, !hasCurrent && !media);
+            setGroupCpus(g, hasCurrent ? ForegroundCpus : media ? AllCpus : BackgroundCpus);
 
         const int weight = hasCurrent ? kActiveWeight : kBackgroundWeight;
         if (m_cgroup.isActive() && g.weight != weight && m_cgroup.setCpuWeight(g.name, weight))

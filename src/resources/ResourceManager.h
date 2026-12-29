@@ -42,6 +42,12 @@ class ResourceManager : public QObject {
     Q_PROPERTY(qreal gpuMemory READ gpuMemory NOTIFY statsChanged)       // буферы GPU, байты (-1 — неизвестно)
     Q_PROPERTY(qreal cpuCoresUsed READ cpuCoresUsed NOTIFY statsChanged)
     Q_PROPERTY(int cpuCores READ cpuCores WRITE setCpuCores NOTIFY settingsChanged)
+    // Быстрые ядра — открытой вкладке и интерфейсу, медленные — фоновым
+    // вкладкам. На процессоре с одинаковыми ядрами медленных нет (0).
+    Q_PROPERTY(int bigCores READ bigCores WRITE setBigCores NOTIFY settingsChanged)
+    Q_PROPERTY(int littleCores READ littleCores WRITE setLittleCores NOTIFY settingsChanged)
+    Q_PROPERTY(int bigCoresAvailable READ bigCoresAvailable CONSTANT)
+    Q_PROPERTY(int littleCoresAvailable READ littleCoresAvailable CONSTANT)
     Q_PROPERTY(int gpuLoad READ gpuLoad NOTIFY statsChanged)             // % (-1 — неизвестно)
     Q_PROPERTY(bool gpuLoadIsBrowserOnly READ gpuLoadIsBrowserOnly NOTIFY statsChanged)
     Q_PROPERTY(qreal memoryPressure READ memoryPressure NOTIFY statsChanged) // PSI some avg10, %
@@ -95,6 +101,12 @@ public:
     void setMemoryBudgetPercent(int);
     int cpuCores() const { return m_cpuCores; }
     void setCpuCores(int);
+    int bigCores() const { return m_bigCores; }
+    void setBigCores(int);
+    int littleCores() const { return m_littleCores; }
+    void setLittleCores(int);
+    int bigCoresAvailable() const;
+    int littleCoresAvailable() const;
     int freezeAfterMinutes() const { return m_freezeAfterMinutes; }
     void setFreezeAfterMinutes(int);
     int unloadAfterMinutes() const { return m_unloadAfterMinutes; }
@@ -139,7 +151,7 @@ private:
         QSet<int> uids;    // вкладки, которые обслуживает процесс
         bool frozen = false;
         int weight = 0;
-        bool littleCores = false; // процесс ограничен медленными ядрами
+        int cpuSet = -1; // к каким ядрам привязан: CpuSet, -1 — ещё не привязан
         quint64 lastCpuUsec = 0;
         quint64 memory = 0;
         double cpuCores = 0;
@@ -155,7 +167,11 @@ private:
     void sampleSystem(double dtSec);
     void sampleGroups(double dtSec);
     void applyPolicy();
-    void setGroupLittleCores(Group&, bool);
+    enum CpuSet { ForegroundCpus, BackgroundCpus, AllCpus };
+    void setGroupCpus(Group&, CpuSet);
+    QList<int> cpusFor(CpuSet) const;
+    void applyCpuSettings();
+    void pinBrowserProcesses();
     void updateTabStats();
     void computeLoad();
 
@@ -212,7 +228,9 @@ private:
     QVariantList m_tabStats;
 
     int m_memoryBudgetPercent = 40;
-    int m_cpuCores = 6;
+    int m_cpuCores = 6;   // всего ядер у браузера (для доли загрузки)
+    int m_bigCores = 0;
+    int m_littleCores = 0;
     int m_freezeAfterMinutes = 5;
     int m_unloadAfterMinutes = 30;
     quint64 m_systemReserve = 800ull << 20;
