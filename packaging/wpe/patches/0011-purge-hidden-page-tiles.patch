@@ -90,10 +90,18 @@ index fca96e8b..0b8b14ed 100644
      void processPendingBackingStoreTileUpdates();
      bool isCompositionRequiredOrOngoing() const;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
-index c1787e09..db1f67ca 100644
+index c1787e09..860c9f43 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
-@@ -344,6 +344,7 @@ void DrawingAreaCoordinatedGraphics::suspendPainting()
+@@ -48,6 +48,7 @@
+ #include <WebCore/ShareableBitmap.h>
+ #include <WebCore/WindowEventLoop.h>
+ #include <wtf/MemoryPressureHandler.h>
++#include <glib.h>
+ #include <wtf/SetForScope.h>
+ #include <wtf/SystemTracing.h>
+ 
+@@ -344,6 +345,7 @@ void DrawingAreaCoordinatedGraphics::suspendPainting()
          m_renderer->suspend();
  
      m_isPaintingSuspended = true;
@@ -101,7 +109,7 @@ index c1787e09..db1f67ca 100644
      m_releaseMemoryTimer.startOneShot(10_s);
  }
  
-@@ -351,7 +352,27 @@ void DrawingAreaCoordinatedGraphics::releaseMemoryTimerFired()
+@@ -351,7 +353,30 @@ void DrawingAreaCoordinatedGraphics::releaseMemoryTimerFired()
  {
      if (!m_isPaintingSuspended)
          return;
@@ -110,6 +118,9 @@ index c1787e09..db1f67ca 100644
 +    // still hidden a minute later is not being flipped to and from: drop its
 +    // layer tiles too (repainted when shown). 10 s after that, when the
 +    // freed textures have been deleted, make the driver give them back.
++    static const bool debugMemory = !!g_getenv("ARMBROWSER_DEBUG_MEMORY");
++    if (debugMemory)
++        WTFLogAlways("armbrowser: hidden page memory release, stage %u", m_releaseMemoryStage);
 +    switch (m_releaseMemoryStage++) {
 +    case 0:
 +        releaseMemory(WTF::Critical::Yes); // graphics only, not WebCore caches
@@ -158,7 +169,7 @@ index 3138e165..1a92e4aa 100644
      void setLayerTreeStateIsFrozen(bool);
      void updateRenderingWithForcedRepaintAsync(CompletionHandler<void()>&&);
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index e2617c9b..29e669f0 100644
+index e2617c9b..6b1aae5a 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 @@ -39,6 +39,7 @@
@@ -169,7 +180,7 @@ index e2617c9b..29e669f0 100644
  #include <WebCore/GraphicsLayerCoordinated.h>
  #include <WebCore/LocalFrame.h>
  #include <WebCore/LocalFrameView.h>
-@@ -51,6 +52,7 @@
+@@ -51,9 +52,11 @@
  #include <WebCore/ScrollingThread.h>
  #include <WebCore/Settings.h>
  #include <WebCore/SkiaPaintingEngine.h>
@@ -177,7 +188,11 @@ index e2617c9b..29e669f0 100644
  #include <WebCore/ThreadedScrollingTree.h>
  #include <WebCore/WindowEventLoop.h>
  #include <wtf/SetForScope.h>
-@@ -325,6 +327,9 @@ void LayerTreeHost::resume()
++#include <glib.h>
+ #include <wtf/SystemTracing.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/glib/RunLoopSourcePriority.h>
+@@ -325,6 +328,9 @@ void LayerTreeHost::resume()
  {
      m_compositor->resume();
      FrameRenderer::resume();
@@ -187,7 +202,7 @@ index e2617c9b..29e669f0 100644
  }
  
  GraphicsLayerFactory* LayerTreeHost::graphicsLayerFactory()
-@@ -609,6 +614,45 @@ void LayerTreeHost::releaseMemory(WTF::Critical critical)
+@@ -609,6 +615,48 @@ void LayerTreeHost::releaseMemory(WTF::Critical critical)
      m_compositor->releaseMemory(critical);
  }
  
@@ -205,6 +220,9 @@ index e2617c9b..29e669f0 100644
 +                ++layers;
 +        });
 +    }
++    static const bool debugMemory = !!g_getenv("ARMBROWSER_DEBUG_MEMORY");
++    if (debugMemory)
++        WTFLogAlways("armbrowser: purged tiles of %u layers", layers);
 +    if (!layers)
 +        return;
 +    m_tilesPurgedForHiddenPage = true;
