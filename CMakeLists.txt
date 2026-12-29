@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(armbrowser VERSION 0.10.5 LANGUAGES C CXX)
+project(armbrowser VERSION 0.10.6 LANGUAGES C CXX)
 
 set(QT_MIN_VERSION 6.8)
 set(KF_MIN_VERSION 6.10)

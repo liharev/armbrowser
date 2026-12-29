@@ -147,6 +147,10 @@ class ArmWebView : public QQuickItem, public ArmViewHost, public ArmToplevelClie
     // Процесс страницы отвечает (WebKit проверяет это сам при обмене
     // сообщениями). false у активной вкладки — страница зависла.
     Q_PROPERTY(bool webProcessResponsive READ isWebProcessResponsive NOTIFY webProcessResponsiveChanged)
+    // Страница ответила на проверку — выполнила крохотный скрипт. Признак
+    // движка (webProcessResponsive) после заморозки фоновой вкладки может
+    // остаться «не отвечает» и тогда, когда страница уже работает.
+    Q_PROPERTY(bool pageAnswering READ pageAnswering NOTIFY pageAnsweringChanged)
     // Запросы страницы давно ждут ответа, а ни один ответ не пришёл: похоже,
     // оборвалось соединение с сайтом (сетевой процесс держит «мёртвое»
     // соединение, и все запросы к сайту, F5 и новые вкладки, ждут вечно).
@@ -204,6 +208,10 @@ public Q_SLOTS:
     void reloadBypassCache();
     // Завершить зависший процесс страницы и загрузить её заново.
     void restartWebProcess();
+    // Проверить, отвечает ли страница: без ответа за timeoutMs —
+    // pageAnswering становится false.
+    Q_INVOKABLE void probePage(int timeoutMs = 10000);
+    bool pageAnswering() const { return m_pageAnswering; }
     // Перезапустить сетевой процесс движка (все соединения браузера) и
     // загрузить эту страницу заново.
     void resetNetwork();
@@ -256,6 +264,7 @@ Q_SIGNALS:
     // Изменилось состояние захвата камеры, микрофона или экрана.
     void capturingMediaChanged();
     void webProcessResponsiveChanged();
+    void pageAnsweringChanged();
     void networkStalledChanged();
     // Страница вызвала window.print() и ждёт; печатает Printing.printView().
     void printRequested();
@@ -373,4 +382,7 @@ private:
     bool m_renderingInitialized = false;
     bool m_sceneGraphReady = false;
     QMetaObject::Connection m_sceneGraphConnection;
+    bool m_pageAnswering = true;
+    bool m_probePending = false;
+    quint64 m_probeId = 0;
 };

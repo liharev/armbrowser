@@ -888,6 +888,43 @@ struct JsCallback {
 };
 }
 
+void ArmWebView::probePage(int timeoutMs)
+{
+    if (!m_webView || m_probePending)
+        return;
+    m_probePending = true;
+    const quint64 id = ++m_probeId;
+    struct Probe {
+        QPointer<ArmWebView> view;
+        quint64 id;
+    };
+    webkit_web_view_evaluate_javascript(m_webView.get(), "0", -1, nullptr, nullptr, nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer userData) {
+            std::unique_ptr<Probe> probe(static_cast<Probe*>(userData));
+            GErrorPtr error;
+            if (JSCValue* value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, error.out()))
+                g_object_unref(value);
+            ArmWebView* self = probe->view.data();
+            if (!self || probe->id != self->m_probeId)
+                return;
+            self->m_probePending = false;
+            if (!self->m_pageAnswering) {
+                qInfo("armbrowser: страница %s снова отвечает", qPrintable(self->url().host()));
+                self->m_pageAnswering = true;
+                Q_EMIT self->pageAnsweringChanged();
+            } else {
+                Q_EMIT self->pageAnsweringChanged(); // ответ получен — для проверяющего
+            }
+        }, new Probe { this, id });
+    QTimer::singleShot(timeoutMs, this, [this, id, timeoutMs] {
+        if (!m_probePending || id != m_probeId || !m_pageAnswering)
+            return;
+        qInfo("armbrowser: страница %s не выполнила проверку за %d с", qPrintable(url().host()), timeoutMs / 1000);
+        m_pageAnswering = false;
+        Q_EMIT pageAnsweringChanged();
+    });
+}
+
 void ArmWebView::runJavaScript(const QString& script, const QJSValue& callback)
 {
     if (!m_webView)

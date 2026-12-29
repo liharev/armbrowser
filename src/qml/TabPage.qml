@@ -25,42 +25,64 @@ Item {
     // а не перезапускаем по кругу.
     property double lastAutoRestart: 0
 
-    // Активная страница перестала отвечать (часто — после долгого простоя,
-    // когда она попала в замороженный процесс): сначала размораживаем всё,
-    // а если и через 8 секунд ответа нет — предлагаем перезапустить её.
+    // Активная страница перестала отвечать? Признаку движка не верим на
+    // слово: после заморозки фоновой вкладки он остаётся «не отвечает» и
+    // тогда, когда страница уже работает. Пока он такой, раз в 10 секунд
+    // проверяем страницу сами (она должна выполнить крохотный скрипт), и
+    // сообщение показываем, только если она не ответила за 10 секунд.
+    // Только что размороженной вкладке (её память подкачивается обратно)
+    // даём полминуты.
     function checkResponsive() {
         const view = loader.item;
-        if (!view || !page.current)
+        if (!view || !page.current) {
+            probeTimer.stop();
             return;
-        if (view.webProcessResponsive) {
-            hangTimer.stop();
+        }
+        if (view.webProcessResponsive && view.pageAnswering) {
+            probeTimer.stop();
             hangMessage.visible = false;
             return;
         }
-        // Только что размороженная вкладка подкачивает память обратно и
-        // несколько секунд не отвечает — даём ей полминуты, не размораживая
-        // всё остальное.
-        if (Resources.recentlyThawed(page.uid)) {
-            hangTimer.interval = 30000;
-        } else {
-            hangTimer.interval = 8000;
-            Resources.thawAll(i18nc("@info:status", "активная вкладка не отвечает"));
+        if (!probeTimer.running) {
+            probeTimer.firstProbe = true;
+            probeTimer.start();
+            probeTimer.triggered();
         }
-        hangTimer.restart();
     }
-    onCurrentChanged: if (current) Qt.callLater(checkResponsive)
+    onCurrentChanged: if (current) Qt.callLater(checkResponsive); else probeTimer.stop()
 
     Timer {
-        id: hangTimer
-        interval: 8000
+        id: probeTimer
+        property bool firstProbe: true
+        interval: 10000
+        repeat: true
         onTriggered: {
             const view = loader.item;
-            // Если при этом висят запросы к сайту, причина — сеть, а не
-            // страница: её перезапуск не поможет, показываем сообщение о
-            // соединении.
-            if (view && page.current && !view.webProcessResponsive && !view.networkStalled)
-                hangMessage.visible = true;
+            if (!view || !page.current) {
+                stop();
+                return;
+            }
+            const timeout = firstProbe && Resources.recentlyThawed(page.uid) ? 30000 : 10000;
+            firstProbe = false;
+            view.probePage(timeout);
         }
+    }
+
+    function pageAnsweringChanged() {
+        const view = loader.item;
+        if (!view || !page.current)
+            return;
+        if (view.pageAnswering) {
+            hangMessage.visible = false;
+            if (view.webProcessResponsive)
+                probeTimer.stop();
+            return;
+        }
+        // Страница действительно не отвечает. Если при этом висят запросы к
+        // сайту, причина — сеть: показываем сообщение о соединении.
+        Resources.thawAll(i18nc("@info:status", "активная вкладка не отвечает"));
+        if (!view.networkStalled)
+            hangMessage.visible = true;
     }
 
     function unloadAfterCrash() {
@@ -148,6 +170,7 @@ Item {
                 dialog.open();
             }
             onWebProcessResponsiveChanged: page.checkResponsive()
+            onPageAnsweringChanged: page.pageAnsweringChanged()
             // window.print(): страница ждёт, пока печать не закончится.
             onPrintRequested: Qt.callLater(() => Printing.printView(web, true))
             onWebProcessTerminated: reason => {
