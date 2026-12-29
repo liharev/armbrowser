@@ -124,7 +124,7 @@ QQC2.ToolButton {
                     indicator.load,
                     indicator.formatBytes(Resources.memoryUsed), indicator.formatBytes(Resources.memoryCap),
                     indicator.formatCores(Resources.cpuCoresUsed), Resources.cpuCores)
-              + (Resources.systemMemoryLow ? "\n" + i18nc("@info:tooltip", "В системе мало свободной памяти: фоновые вкладки заморожены.") : "")
+              + (Resources.systemMemoryLow ? "\n" + i18nc("@info:tooltip", "Системе не хватает памяти: фоновые вкладки замораживаются через 30 секунд простоя.") : "")
     }
 
     // Вкладки для панели: ListModel, обновляемый на месте по uid вкладки.
@@ -244,7 +244,7 @@ QQC2.ToolButton {
                 text: Resources.level === Resources.Critical
                       ? i18nc("@info", "Браузер почти исчерпал свой предел. Давно не открывавшиеся вкладки выгружаются.")
                       : Resources.systemMemoryLow
-                        ? i18nc("@info %1 size", "В системе мало свободной памяти (%1): фоновые вкладки заморожены.", indicator.formatBytes(Resources.systemAvailable))
+                        ? i18nc("@info %1 size", "Системе не хватает памяти: свободно %1, и программы уже ждут её. Фоновые вкладки замораживаются через 30 секунд простоя.", indicator.formatBytes(Resources.systemAvailable))
                         : i18nc("@info", "Браузер близок к своему пределу: фоновые вкладки замораживаются быстрее.")
             }
             Kirigami.InlineMessage {

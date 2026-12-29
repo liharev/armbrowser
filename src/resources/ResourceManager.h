@@ -196,6 +196,9 @@ private:
     quint64 m_pagesMemory = 0;
     quint64 m_uiMemory = 0;
     bool m_systemMemoryLow = false;
+    double m_systemMemoryPressure = 0; // PSI всей системы, some avg10, %
+    quint64 m_swapTotal = 0;
+    quint64 m_swapFree = 0;
     quint64 m_lastBrowserCpuUsec = 0;
     double m_cpuCoresUsed = 0;
     qreal m_gpuMemory = -1;

@@ -85,7 +85,7 @@ ColumnLayout {
     Meter {
         id: memoryMeter
         readonly property real cap: Math.max(1, Resources.memoryCap)
-        caption: i18nc("@label", "Память")
+        caption: i18nc("@label", "Память браузера")
         valueText: i18nc("@info %1 used %2 cap", "%1 из %2", chart.fmtBytes(Resources.memoryUsed), chart.fmtBytes(Resources.memoryCap))
         tip: i18nc("@info:tooltip", "Страницы: %1\nИнтерфейс и сеть: %2\nиз них видеопамять: %3",
                    chart.fmtBytes(Resources.pagesMemory), chart.fmtBytes(Resources.uiMemory),
@@ -131,7 +131,7 @@ ColumnLayout {
     // --- Процессор ---
     Meter {
         id: cpuMeter
-        caption: i18nc("@label", "Процессор")
+        caption: i18nc("@label", "Процессор браузера")
         valueText: i18nc("@info", "%1 из %2 ядер", chart.fmtCores(Resources.cpuCoresUsed), Resources.cpuCores)
         tip: i18nc("@info:tooltip", "Ожидание ресурсов: память %1 %, процессор %2 %",
                    Math.round(Resources.memoryPressure), Math.round(Resources.cpuPressure))

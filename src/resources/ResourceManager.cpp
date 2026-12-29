@@ -418,6 +418,19 @@ void ResourceManager::sampleSystem(double dt)
 {
     const QByteArray meminfo = readFile(QStringLiteral("/proc/meminfo"));
     const quint64 available = meminfoValue(meminfo, "MemAvailable");
+    m_swapTotal = meminfoValue(meminfo, "SwapTotal");
+    m_swapFree = meminfoValue(meminfo, "SwapFree");
+    // Давление памяти во всей системе: какую долю времени программы ждали
+    // память за последние 10 секунд.
+    m_systemMemoryPressure = 0;
+    const QByteArray psi = readFile(QStringLiteral("/proc/pressure/memory"));
+    for (const QByteArray& line : psi.split('\n')) {
+        if (!line.startsWith("some "))
+            continue;
+        const qsizetype at = line.indexOf("avg10=");
+        if (at >= 0)
+            m_systemMemoryPressure = line.mid(at + 6, line.indexOf(' ', at) - at - 6).toDouble();
+    }
 
     // Потребление браузера: всё, что числится за его cgroup, кроме
     // неактивного файлового кэша (его ядро отдаст по первому требованию).
@@ -628,7 +641,14 @@ void ResourceManager::computeLoad()
     // Нехватка памяти в системе — отдельное состояние: браузер в ней может
     // быть и не виноват. Цвет индикатора она не меняет (иначе жёлтый при
     // 40 %), но фоновые вкладки при ней замораживаются и уходят в swap.
-    m_systemMemoryLow = m_systemAvailable < m_systemReserve;
+    // Малый MemAvailable сам по себе не нехватка: на этой плате память
+    // занимают видеобуферы, а позади — zram и swap на SSD. Нехватка — когда
+    // свободной памяти мало И программы уже ждут её (PSI) или подкачка почти
+    // заполнена. С запасом на выход, чтобы сообщение не мигало.
+    const bool swapNearlyFull = m_swapTotal == 0 || m_swapFree < m_swapTotal / 10;
+    const bool waiting = m_systemMemoryPressure >= (m_systemMemoryLow ? 2.0 : 5.0);
+    const quint64 reserve = m_systemMemoryLow ? m_systemReserve + m_systemReserve / 4 : m_systemReserve;
+    m_systemMemoryLow = m_systemAvailable < reserve && (waiting || swapNearlyFull);
 
     // Уровень — по расходу самого браузера и по реальному давлению памяти
     // (PSI: процессы ждут память), а не по объёму свободной памяти: при
