@@ -38,6 +38,7 @@
 #include <KSharedConfig>
 
 #include <QDateTime>
+#include <QSet>
 #include <memory>
 #include <QStandardPaths>
 #include <QRegularExpression>
@@ -886,6 +887,68 @@ struct JsCallback {
     QJSValue callback;
     QPointer<ArmWebView> view;
 };
+}
+
+QString ArmWebView::siteName() const
+{
+    const QStringList labels = url().host().toLower().split(QLatin1Char('.'), Qt::SkipEmptyParts);
+    if (labels.size() <= 2)
+        return labels.join(QLatin1Char('.'));
+    static const QSet<QString> secondLevel { QStringLiteral("com"), QStringLiteral("net"), QStringLiteral("org"),
+        QStringLiteral("co"), QStringLiteral("gov"), QStringLiteral("edu"), QStringLiteral("ac"),
+        QStringLiteral("msk"), QStringLiteral("spb") };
+    const int keep = secondLevel.contains(labels.at(labels.size() - 2)) ? 3 : 2;
+    return labels.mid(labels.size() - keep).join(QLatin1Char('.'));
+}
+
+void ArmWebView::clearSiteData()
+{
+    if (!m_webView)
+        return;
+    const QString site = siteName();
+    if (site.isEmpty())
+        return;
+    WebKitNetworkSession* session = webkit_web_view_get_network_session(m_webView.get());
+    WebKitWebsiteDataManager* manager = webkit_network_session_get_website_data_manager(session);
+    struct Job {
+        QPointer<ArmWebView> view;
+        QString site;
+        WebKitWebsiteDataManager* manager;
+    };
+    webkit_website_data_manager_fetch(manager, WEBKIT_WEBSITE_DATA_ALL, nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer userData) {
+            std::unique_ptr<Job> job(static_cast<Job*>(userData));
+            GList* all = webkit_website_data_manager_fetch_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, nullptr);
+            GList* matching = nullptr;
+            int records = 0;
+            for (GList* l = all; l; l = l->next) {
+                auto* data = static_cast<WebKitWebsiteData*>(l->data);
+                const QString name = QString::fromUtf8(webkit_website_data_get_name(data)).toLower();
+                if (name == job->site || name.endsWith(QLatin1Char('.') + job->site)) {
+                    matching = g_list_prepend(matching, webkit_website_data_ref(data));
+                    ++records;
+                }
+            }
+            g_list_free_full(all, reinterpret_cast<GDestroyNotify>(webkit_website_data_unref));
+            qInfo("armbrowser: удаление данных сайта %s: записей %d", qPrintable(job->site), records);
+            if (!matching) {
+                if (job->view)
+                    Q_EMIT job->view->siteDataCleared(job->site, 0);
+                return;
+            }
+            auto* again = new Job { job->view, job->site, job->manager };
+            webkit_website_data_manager_remove(WEBKIT_WEBSITE_DATA_MANAGER(object), WEBKIT_WEBSITE_DATA_ALL, matching, nullptr,
+                [](GObject* object, GAsyncResult* result, gpointer userData) {
+                    std::unique_ptr<Job> job(static_cast<Job*>(userData));
+                    webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, nullptr);
+                    if (ArmWebView* view = job->view.data()) {
+                        Q_EMIT view->siteDataCleared(job->site, 1);
+                        if (view->m_webView)
+                            webkit_web_view_reload_bypass_cache(view->m_webView.get());
+                    }
+                }, again);
+            g_list_free_full(matching, reinterpret_cast<GDestroyNotify>(webkit_website_data_unref));
+        }, new Job { this, site, manager });
 }
 
 void ArmWebView::probePage(int timeoutMs)

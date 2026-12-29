@@ -399,6 +399,12 @@ QQC2.ToolBar {
                 }
                 QQC2.MenuSeparator {}
                 QQC2.MenuItem {
+                    icon.name: "edit-clear-history"
+                    text: i18nc("@action:inmenu", "Удалить данные сайта…")
+                    enabled: bar.view !== null && bar.view.url.toString() !== "" && bar.view.siteName() !== ""
+                    onTriggered: clearSiteDialog.open()
+                }
+                QQC2.MenuItem {
                     icon.name: "document-print"
                     text: i18nc("@action:inmenu", "Печать…")
                     enabled: bar.view !== null && Printing.available
@@ -419,5 +425,43 @@ QQC2.ToolBar {
                 }
             }
         }
+    }
+
+    // Удаление cookies и данных открытого сайта: выход из учётной записи на
+    // нём, сброс сохранённых настроек сайта и его пометок (например,
+    // проваленной проверки антибота).
+    Connections {
+        target: bar.view
+        ignoreUnknownSignals: true
+        function onSiteDataCleared(site, records) {
+            bar.appWindow.showPassiveNotification(records > 0
+                ? i18nc("@info %1 site", "Данные сайта %1 удалены", site)
+                : i18nc("@info %1 site", "У сайта %1 нет сохранённых данных", site));
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: clearSiteDialog
+        readonly property string site: bar.view ? bar.view.siteName() : ""
+        parent: bar.appWindow ? bar.appWindow.overlay : bar
+        title: i18nc("@title:window", "Удалить данные сайта?")
+        subtitle: i18nc("@info %1 site", "Будут удалены cookies, хранилища и кэш сайта %1 и его поддоменов. Вход на этом сайте придётся выполнить заново. Страница перезагрузится.", site)
+        standardButtons: Kirigami.Dialog.NoButton
+        customFooterActions: [
+            Kirigami.Action {
+                text: i18nc("@action:button", "Удалить данные")
+                icon.name: "edit-delete"
+                onTriggered: {
+                    if (bar.view)
+                        bar.view.clearSiteData();
+                    clearSiteDialog.close();
+                }
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button", "Отмена")
+                icon.name: "dialog-cancel"
+                onTriggered: clearSiteDialog.close()
+            }
+        ]
     }
 }

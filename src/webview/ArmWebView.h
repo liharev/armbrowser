@@ -211,6 +211,10 @@ public Q_SLOTS:
     // Проверить, отвечает ли страница: без ответа за timeoutMs —
     // pageAnswering становится false.
     Q_INVOKABLE void probePage(int timeoutMs = 10000);
+    // Сайт страницы (зарегистрированный домен: www.ozon.ru → ozon.ru) и
+    // удаление его данных — cookies, хранилищ, кэша — с перезагрузкой.
+    Q_INVOKABLE QString siteName() const;
+    Q_INVOKABLE void clearSiteData();
     bool pageAnswering() const { return m_pageAnswering; }
     // Перезапустить сетевой процесс движка (все соединения браузера) и
     // загрузить эту страницу заново.
@@ -265,6 +269,7 @@ Q_SIGNALS:
     void capturingMediaChanged();
     void webProcessResponsiveChanged();
     void pageAnsweringChanged();
+    void siteDataCleared(const QString& site, int records);
     void networkStalledChanged();
     // Страница вызвала window.print() и ждёт; печатает Printing.printView().
     void printRequested();
