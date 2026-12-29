@@ -68,6 +68,13 @@ QList<SiteIdentity::Rule> SiteIdentity::builtinRules()
         // печатает экран страницы.
         { QStringLiteral("docs.google.com"), Firefox, Desktop, Linux, true },
         { QStringLiteral("web.telegram.org"), WebKit, Desktop, Linux, true },
+        // Ozon — как Safari на macOS. Его антибот (проверка abt-challenge)
+        // отклоняет «Safari на Linux»: так представляется движок WebKit без
+        // окна, которым пользуются боты. Safari на macOS согласуется со всем,
+        // что проверка видит у нашего движка (WebKit, «Apple GPU»); на
+        // проверочных запусках Ozon пропускал так, а с WebKit на Linux —
+        // блокировал (инцидент fab_chlg).
+        { QStringLiteral("ozon.ru"), Safari, Desktop, MacOS, true },
     };
 }
 
