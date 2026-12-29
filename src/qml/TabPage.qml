@@ -47,7 +47,10 @@ Item {
         interval: 8000
         onTriggered: {
             const view = loader.item;
-            if (view && page.current && !view.webProcessResponsive)
+            // Если при этом висят запросы к сайту, причина — сеть, а не
+            // страница: её перезапуск не поможет, показываем сообщение о
+            // соединении.
+            if (view && page.current && !view.webProcessResponsive && !view.networkStalled)
                 hangMessage.visible = true;
         }
     }
@@ -265,7 +268,8 @@ Item {
         z: 2
         type: Kirigami.MessageType.Warning
         showCloseButton: true
-        visible: page.current && loader.item !== null && loader.item.networkStalled && !hangMessage.visible
+        visible: page.current && loader.item !== null && loader.item.networkStalled
+        onVisibleChanged: if (visible) hangMessage.visible = false
         text: i18nc("@info", "Сайт не отвечает: похоже, оборвалось соединение.")
         actions: [
             Kirigami.Action {
