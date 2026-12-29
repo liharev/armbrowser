@@ -1,0 +1,22 @@
+From: Eric Long <i@hack3r.moe>
+Date: Mon, 29 Aug 2022 18:31:47 +0800
+Subject: tests: extend timeout for http2-body-stream-test
+
+https://bugs.debian.org/1018709
+---
+ tests/meson.build | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tests/meson.build b/tests/meson.build
+index 74cfc4d..615bdc1 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -227,7 +227,7 @@ foreach test: tests
+     env : env,
+     is_parallel : test.get('parallel', true),
+     depends : test.get('depends', []),
+-    timeout : test.get('slow', false) ? 300 : 30,
++    timeout : test.get('slow', false) ? 500 : 30,
+     protocol : 'tap',
+   )
+ endforeach

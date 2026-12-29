@@ -1,0 +1,75 @@
+diff --git a/libsoup/soup-connection.c b/libsoup/soup-connection.c
+index 7e9b027..06f21b9 100644
+--- a/libsoup/soup-connection.c
++++ b/libsoup/soup-connection.c
+@@ -581,7 +581,7 @@ tls_connection_ciphersuite_name_changed (SoupConnection *conn)
+         g_object_notify_by_pspec (G_OBJECT (conn), properties[PROP_TLS_CIPHERSUITE_NAME]);
+ }
+ 
+-static gboolean
++G_GNUC_UNUSED static gboolean
+ is_not_using_http_proxy (SoupConnection *conn)
+ {
+         SoupConnectionPrivate *priv = soup_connection_get_instance_private (conn);
+@@ -614,8 +614,13 @@ new_tls_connection (SoupConnection    *conn,
+                 g_ptr_array_add (advertised_protocols, "h2");
+                 break;
+         default:
+-                if (is_not_using_http_proxy (conn))
+-                        g_ptr_array_add (advertised_protocols, "h2");
++                /* armbrowser: TLS over an HTTP proxy is a CONNECT tunnel to the
++                 * origin, end to end, so HTTP/2 works there as it does for
++                 * Firefox and Chrome. Without it every site behind the proxy
++                 * is limited to six HTTP/1.1 connections, which web
++                 * applications keeping long requests open (chats, mail) use up,
++                 * and then all new requests to the site wait forever. */
++                g_ptr_array_add (advertised_protocols, "h2");
+                 g_ptr_array_add (advertised_protocols, "http/1.1");
+                 g_ptr_array_add (advertised_protocols, "http/1.0");
+                 break;
+@@ -894,6 +899,25 @@ soup_connection_is_tunnelled (SoupConnection *conn)
+ 	return priv->ssl && priv->proxy_uri != NULL;
+ }
+ 
++/* armbrowser: the TLS handshake inside the CONNECT tunnel may negotiate h2
++ * (see new_tls_connection): use the HTTP/2 client then, as for a direct
++ * connection in soup_connection_complete(). */
++static void
++tunnel_create_io_data (SoupConnection *conn)
++{
++        SoupConnectionPrivate *priv = soup_connection_get_instance_private (conn);
++        const char *protocol = g_tls_connection_get_negotiated_protocol (G_TLS_CONNECTION (priv->connection));
++
++        if (g_strcmp0 (protocol, "h2") == 0)
++                priv->http_version = SOUP_HTTP_2_0;
++        else if (g_strcmp0 (protocol, "http/1.0") == 0)
++                priv->http_version = SOUP_HTTP_1_0;
++        else
++                priv->http_version = SOUP_HTTP_1_1;
++
++        soup_connection_create_io_data (conn);
++}
++
+ static void
+ tunnel_handshake_ready_cb (GTlsConnection *tls_connection,
+                            GAsyncResult   *result,
+@@ -909,8 +933,7 @@ tunnel_handshake_ready_cb (GTlsConnection *tls_connection,
+                 soup_connection_event (conn, G_SOCKET_CLIENT_TLS_HANDSHAKED, NULL);
+                 soup_connection_event (conn, G_SOCKET_CLIENT_COMPLETE, NULL);
+ 
+-                g_assert (!priv->io_data);
+-                priv->io_data = soup_client_message_io_http1_new (conn);
++                tunnel_create_io_data (conn);
+ 
+                 g_task_return_boolean (task, TRUE);
+         } else {
+@@ -1001,8 +1024,7 @@ soup_connection_tunnel_handshake (SoupConnection *conn,
+         soup_connection_event (conn, G_SOCKET_CLIENT_TLS_HANDSHAKED, NULL);
+         soup_connection_event (conn, G_SOCKET_CLIENT_COMPLETE, NULL);
+ 
+-        g_assert (!priv->io_data);
+-        priv->io_data = soup_client_message_io_http1_new (conn);
++        tunnel_create_io_data (conn);
+ 
+         return TRUE;
+ }

@@ -1,0 +1,14 @@
+Description: Remove an obsolete Apache Digest authentication test option
+ Apache no longer accepts AuthDigestQop none; the default qop is auth.
+Author: Kyle Kernick <kyle.kernick@canonical.com>
+Forwarded: not-needed
+---
+ tests/httpd.conf.in | 2 --
+ 1 file changed, 2 deletions(-)
+
+diff --git a/tests/httpd.conf.in b/tests/httpd.conf.in
+--- a/tests/httpd.conf.in
++++ b/tests/httpd.conf.in
+@@ -285,2 +285,0 @@
+-  # test RFC2069-style Digest
+-  AuthDigestQop none

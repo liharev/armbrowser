@@ -1,0 +1,125 @@
+diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
+index 62b24af..1b681a3 100644
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -81,8 +81,23 @@ typedef struct {
+         gboolean ever_used;
+ 
+         guint in_callback;
++
++        /* armbrowser: liveness check of the connection. A connection that
++         * dies silently (behind a proxy, after a network change, a NAT
++         * timeout) never reports an error: every stream on it, and every
++         * new one, waits forever. When streams are waiting and nothing has
++         * been read for a while, send a PING; without an answer the
++         * connection is closed as dead and its requests are restarted on a
++         * new one, as Firefox and Chrome do. */
++        GSource *liveness_source;
++        gint64 last_read_time;
++        gint64 ping_sent_time;
+ } SoupClientMessageIOHTTP2;
+ 
++#define LIVENESS_CHECK_INTERVAL_SECONDS 5
++#define LIVENESS_IDLE_BEFORE_PING_USEC (10 * G_USEC_PER_SEC)
++#define LIVENESS_PING_TIMEOUT_USEC (8 * G_USEC_PER_SEC)
++
+ typedef struct {
+         SoupMessageQueueItem *item;
+         SoupMessage *msg;
+@@ -487,12 +502,63 @@ io_read (SoupClientMessageIOHTTP2  *io,
+                 return FALSE;
+         }
+ 
++        /* Anything received proves the connection is alive. */
++        io->last_read_time = g_get_monotonic_time ();
++        io->ping_sent_time = 0;
++
+         g_warn_if_fail (io->in_callback == 0);
+         ret = nghttp2_session_mem_recv (io->session, buffer, read);
+         NGCHECK (ret);
+         return ret > 0;
+ }
+ 
++static gboolean
++liveness_check (SoupClientMessageIOHTTP2 *io)
++{
++        gint64 now;
++
++        if (io->is_shutdown || io->error || io->goaway_sent) {
++                g_clear_pointer (&io->liveness_source, g_source_unref);
++                return G_SOURCE_REMOVE;
++        }
++
++        /* Only streams that wait for the server matter: an idle connection
++         * is closed by the session's idle timeout. */
++        if (!io->messages || g_hash_table_size (io->messages) == 0) {
++                io->ping_sent_time = 0;
++                return G_SOURCE_CONTINUE;
++        }
++
++        now = g_get_monotonic_time ();
++        if (io->ping_sent_time) {
++                if (now - io->ping_sent_time < LIVENESS_PING_TIMEOUT_USEC)
++                        return G_SOURCE_CONTINUE;
++
++                g_message ("libsoup: HTTP/2 connection %" G_GUINT64_FORMAT " did not answer a ping, closing it", io->connection_id);
++                io->is_shutdown = TRUE;
++                /* CONNECTION_CLOSED lets idempotent requests that got no
++                 * response yet be restarted on a new connection. */
++                set_io_error (io, g_error_new_literal (G_IO_ERROR, G_IO_ERROR_CONNECTION_CLOSED,
++                                                       "HTTP/2 connection is not responding"));
++                g_list_foreach (io->pending_io_messages,
++                                (GFunc)soup_http2_message_data_check_status,
++                                NULL);
++                g_clear_pointer (&io->liveness_source, g_source_unref);
++                return G_SOURCE_REMOVE;
++        }
++
++        if (!io->last_read_time)
++                io->last_read_time = now;
++        if (now - io->last_read_time < LIVENESS_IDLE_BEFORE_PING_USEC)
++                return G_SOURCE_CONTINUE;
++
++        if (nghttp2_submit_ping (io->session, NGHTTP2_FLAG_NONE, NULL) == 0) {
++                io->ping_sent_time = now;
++                io_try_write (io, FALSE);
++        }
++        return G_SOURCE_CONTINUE;
++}
++
+ static gboolean
+ io_read_ready (GObject                  *stream,
+                SoupClientMessageIOHTTP2 *io)
+@@ -1939,11 +2005,21 @@ soup_client_message_io_http2_set_owner (SoupClientMessageIOHTTP2 *io,
+                 g_source_unref (io->read_source);
+                 io->read_source = NULL;
+         }
++        if (io->liveness_source) {
++                g_source_destroy (io->liveness_source);
++                g_source_unref (io->liveness_source);
++                io->liveness_source = NULL;
++        }
+ 
+         io->async = g_main_context_is_owner (g_main_context_get_thread_default ());
+         if (!io->async)
+                 return;
+ 
++        io->liveness_source = g_timeout_source_new_seconds (LIVENESS_CHECK_INTERVAL_SECONDS);
++        g_source_set_static_name (io->liveness_source, "Soup HTTP/2 liveness check");
++        g_source_set_callback (io->liveness_source, (GSourceFunc)liveness_check, io, NULL);
++        g_source_attach (io->liveness_source, g_main_context_get_thread_default ());
++
+         io->read_source = g_pollable_input_stream_create_source (G_POLLABLE_INPUT_STREAM (io->istream), NULL);
+         g_source_set_static_name (io->read_source, "Soup HTTP/2 read source");
+         g_source_set_priority (io->read_source, G_PRIORITY_DEFAULT);
+@@ -1994,6 +2070,10 @@ soup_client_message_io_http2_destroy (SoupClientMessageIO *iface)
+                 g_source_destroy (io->write_idle_source);
+                 g_source_unref (io->write_idle_source);
+         }
++        if (io->liveness_source) {
++                g_source_destroy (io->liveness_source);
++                g_source_unref (io->liveness_source);
++        }
+ 
+         g_weak_ref_clear (&io->conn);
+         g_clear_object (&io->stream);

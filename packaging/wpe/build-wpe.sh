@@ -37,6 +37,7 @@ install_deps() {
         libatk1.0-dev libatk-bridge2.0-dev libsysprof-capture-4-dev \
         libseccomp-dev bubblewrap xdg-dbus-proxy libexpat1-dev zlib1g-dev \
         libbrotli-dev libzstd-dev patch \
+        meson libnghttp2-dev libpsl-dev libkrb5-dev \
         libssl-dev rustc cargo
     # cargo-c из репозитория, если есть; иначе build_rice соберёт его сам.
     apt-get install -y --no-install-recommends cargo-c || true
@@ -94,6 +95,41 @@ build_rice() {
         --features capi --prefix="$PREFIX" --libdir="$PREFIX/lib")
 }
 
+# libsoup с исправлениями для работы через прокси (patches в libsoup/):
+# HTTP/2 внутри CONNECT-туннеля и проверка живости HTTP/2-соединения (PING).
+# Ставится в $PREFIX и входит в пакет движка: сетевой процесс находит её по
+# RUNPATH раньше системной. Версия — как в Ubuntu, с её патчами.
+build_libsoup() {
+    local saved_pwd="$PWD"
+    log "libsoup ${SOUP_VERSION}"
+    mkdir -p "$WORK/soup"
+    cd "$WORK/soup"
+    local tarball="libsoup3_${SOUP_VERSION}.orig.tar.xz"
+    if [ ! -f "$tarball" ]; then
+        curl -fsSL -o "$tarball" "http://archive.ubuntu.com/ubuntu/pool/main/libs/libsoup3/${tarball}"
+    fi
+    echo "${SOUP_SHA256}  ${tarball}" | sha256sum -c -
+    rm -rf "libsoup-${SOUP_VERSION}" build
+    tar xf "$tarball"
+    local patch
+    while read -r patch; do
+        [ -n "$patch" ] || continue
+        patch -d "libsoup-${SOUP_VERSION}" -p1 --forward -s < "$HERE/libsoup/ubuntu/$patch"
+    done < "$HERE/libsoup/ubuntu/series"
+    for patch in "$HERE"/libsoup/*.patch; do
+        log "Патч libsoup $(basename "$patch")"
+        patch -d "libsoup-${SOUP_VERSION}" -p1 --forward < "$patch"
+    done
+    CFLAGS="-O2 ${TARGET_CPU_FLAGS}" meson setup build "libsoup-${SOUP_VERSION}" \
+        --prefix="$PREFIX" --libdir=lib --buildtype=release \
+        -Dtests=false -Ddocs=disabled -Dintrospection=disabled -Dvapi=disabled \
+        -Dtls_check=false -Dsysprof=disabled -Dautobahn=disabled -Dpkcs11_tests=disabled \
+        -Dgssapi=enabled -Dntlm=enabled -Dbrotli=enabled
+    ninja -C build
+    ninja -C build install
+    cd "$saved_pwd"
+}
+
 configure_and_build() {
     # Rust-часть (librice) — под тот же процессор.
     export RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=${RUST_TARGET_CPU}"
@@ -144,6 +180,10 @@ configure_and_build() {
     ccache -z || true
     ninja -C build -j "$JOBS"
     ccache -s -v || true
+    # После движка: он собирается с системными заголовками той же версии
+    # (иначе сменились бы пути включения и ccache пересобирал бы всё), а в
+    # работе сетевой процесс берёт эту libsoup по RUNPATH.
+    build_libsoup
 }
 
 package() {
@@ -155,6 +195,8 @@ package() {
     # librice — в пакет движка (только библиотеки).
     mkdir -p "$root$PREFIX/lib"
     cp -a "$PREFIX"/lib/librice-proto.so* "$PREFIX"/lib/librice-io.so* "$root$PREFIX/lib/"
+    # libsoup с исправлениями — тоже (только библиотека).
+    cp -a "$PREFIX"/lib/libsoup-3.0.so* "$root$PREFIX/lib/"
 
     # Убираем то, что приложению не нужно в рантайме.
     find "$root" -name '*.la' -delete
