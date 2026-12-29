@@ -1,0 +1,123 @@
+diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
+index 2216b3ef..56b3c2b8 100644
+--- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
++++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
+@@ -2125,13 +2125,31 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+         synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, OES_standard_derivatives not enabled"_s);
+         return nullptr;
+     case WebGLDebugRendererInfo::UNMASKED_RENDERER_WEBGL:
+-        if (m_webglDebugRendererInfo)
++        if (m_webglDebugRendererInfo) {
++#if PLATFORM(WPE)
++            // armbrowser: the real GPU, as Firefox and Chrome report it; a
++            // made-up "Apple GPU" on Linux marks the browser as a fake.
++            if (RefPtr context = graphicsContextGL()) {
++                auto renderer = context->getString(GraphicsContextGL::RENDERER);
++                if (renderer.length())
++                    return String::fromUTF8(renderer.span());
++            }
++#endif
+             return "Apple GPU"_str;
++        }
+         synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, WEBGL_debug_renderer_info not enabled"_s);
+         return nullptr;
+     case WebGLDebugRendererInfo::UNMASKED_VENDOR_WEBGL:
+-        if (m_webglDebugRendererInfo)
++        if (m_webglDebugRendererInfo) {
++#if PLATFORM(WPE)
++            if (RefPtr context = graphicsContextGL()) {
++                auto vendor = context->getString(GraphicsContextGL::VENDOR);
++                if (vendor.length())
++                    return String::fromUTF8(vendor.span());
++            }
++#endif
+             return "Apple Inc."_str;
++        }
+         synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, WEBGL_debug_renderer_info not enabled"_s);
+         return nullptr;
+     case GraphicsContextGL::VERTEX_ARRAY_BINDING_OES: // OES_vertex_array_object
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
+index 464a05df..e69845eb 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitUIClient.cpp
+@@ -262,6 +262,9 @@ private:
+         Ref page = webkitWebViewGetPage(m_webView);
+         if (page->drawingArea())
+             rect.setSize(page->drawingArea()->size());
++        // armbrowser: the real browser window, when the application gave it.
++        if (auto frame = webkitWebViewGetWindowFrame(m_webView); !frame.isEmpty())
++            rect = WebCore::FloatRect(frame);
+         completionHandler(WTF::move(rect));
+ #endif
+     }
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
+index 7d6482f6..9cec61df 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
+@@ -459,6 +459,11 @@ struct _WebKitWebViewPrivate {
+     WebKitWebExtensionMode webExtensionMode;
+ 
+     bool isWebProcessResponsive;
++#if PLATFORM(WPE)
++    // armbrowser: the browser window around the view (outerWidth/Height,
++    // screenX/Y), set by the application.
++    WebCore::IntRect windowFrame;
++#endif
+ #if ENABLE(WEBXR) && USE(OPENXR)
+     bool isImmersiveModeEnabled;
+ #endif
+@@ -6278,3 +6283,24 @@ WebKitImageList* webkit_web_view_get_page_icons(WebKitWebView* webView)
+     return webView->priv->pageIcons.get();
+ }
+ #endif
++
++#if PLATFORM(WPE)
++/**
++ * webkit_web_view_set_window_frame:
++ * @web_view: a #WebKitWebView
++ *
++ * armbrowser: tell the page the geometry of the browser window around the
++ * view (window.outerWidth/outerHeight, screenX/screenY). Without it WPE
++ * reports the view size, as a window without any toolbar would have.
++ */
++void webkit_web_view_set_window_frame(WebKitWebView* webView, int x, int y, int width, int height)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    webView->priv->windowFrame = WebCore::IntRect(x, y, width, height);
++}
++
++WebCore::IntRect webkitWebViewGetWindowFrame(WebKitWebView* webView)
++{
++    return webView->priv->windowFrame;
++}
++#endif
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in b/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
+index 38353020..3faafdc4 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
+@@ -813,6 +813,13 @@ webkit_web_view_print_to_pdf_finish                  (WebKitWebView
+ 
+ WEBKIT_API void
+ webkit_web_view_print_request_done                   (WebKitWebView             *web_view);
++
++WEBKIT_API void
++webkit_web_view_set_window_frame                     (WebKitWebView             *web_view,
++                                                      int                        x,
++                                                      int                        y,
++                                                      int                        width,
++                                                      int                        height);
+ #endif
+ 
+ #if PLATFORM(GTK) || ENABLE(2022_GLIB_API)
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h b/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
+index 2fd8c0be..10e684ba 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebViewPrivate.h
+@@ -143,3 +143,7 @@ WebKit::RendererBufferDescription webkitWebViewGetRendererBufferDescription(WebK
+ #if ENABLE(WEBXR) && USE(OPENXR)
+ void webkitWebViewSetIsImmersiveModeEnabled(WebKitWebView*, bool);
+ #endif
++
++#if PLATFORM(WPE)
++WebCore::IntRect webkitWebViewGetWindowFrame(WebKitWebView*);
++#endif

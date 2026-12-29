@@ -40,6 +40,7 @@
 #include <QDateTime>
 #include <QSet>
 #include <memory>
+#include <dlfcn.h>
 #include <QStandardPaths>
 #include <QRegularExpression>
 #include <QFile>
@@ -642,6 +643,17 @@ void ArmWebView::resizeToplevel()
     if (auto* toplevel = wpe_view_get_toplevel(WPE_VIEW(view))) {
         const QSize size = viewSize();
         wpe_toplevel_resize(toplevel, size.width(), size.height());
+    }
+    // Размер всего окна браузера (с панелями) — для window.outerWidth и
+    // outerHeight. Иначе движок сообщает размер страницы, как у окна без
+    // панелей, а так выглядят браузеры без окна, которыми управляют боты.
+    // Функция есть в движке с патчем 0013; на Wayland положение окна
+    // неизвестно, как и в Firefox, — 0, 0.
+    using SetWindowFrame = void (*)(WebKitWebView*, int, int, int, int);
+    static const auto setWindowFrame = reinterpret_cast<SetWindowFrame>(dlsym(RTLD_DEFAULT, "webkit_web_view_set_window_frame"));
+    if (setWindowFrame && m_webView && window()) {
+        const QSize outer(qRound(window()->width() / m_zoom), qRound(window()->height() / m_zoom));
+        setWindowFrame(m_webView.get(), 0, 0, qMax(outer.width(), viewSize().width()), qMax(outer.height(), viewSize().height()));
     }
 }
 
