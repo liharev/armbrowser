@@ -66,9 +66,14 @@ WebEngine::WebEngine()
     webkit_cookie_manager_set_persistent_storage(cookies, QString(dataDir + QStringLiteral("/cookies.sqlite")).toUtf8().constData(),
         WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
     // Не принимать сторонние cookies: меньше слежки и меньше данных в памяти.
-    webkit_cookie_manager_set_accept_policy(cookies, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
+    // Для опытов (ARMBROWSER_DEBUG_COOKIES): all — принимать все cookies,
+    // noitp — без защиты от слежки, all-noitp — и то и другое.
+    const QByteArray cookieDebug = qgetenv("ARMBROWSER_DEBUG_COOKIES");
+    webkit_cookie_manager_set_accept_policy(cookies, cookieDebug.startsWith("all") ? WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS : WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
     applyProxySettings();
-    webkit_network_session_set_itp_enabled(m_session.get(), TRUE);
+    webkit_network_session_set_itp_enabled(m_session.get(), !cookieDebug.contains("noitp"));
+    if (!cookieDebug.isEmpty())
+        qInfo("armbrowser: опыт с cookies: %s", cookieDebug.constData());
     // Все загрузки (по ссылке, из контекстного меню, Content-Disposition)
     // проходят через сессию.
     g_signal_connect(m_session.get(), "download-started", G_CALLBACK(+[](WebKitNetworkSession*, WebKitDownload* download, gpointer) {
