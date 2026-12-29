@@ -37,7 +37,15 @@ Item {
             hangMessage.visible = false;
             return;
         }
-        Resources.thawAll(i18nc("@info:status", "активная вкладка не отвечает"));
+        // Только что размороженная вкладка подкачивает память обратно и
+        // несколько секунд не отвечает — даём ей полминуты, не размораживая
+        // всё остальное.
+        if (Resources.recentlyThawed(page.uid)) {
+            hangTimer.interval = 30000;
+        } else {
+            hangTimer.interval = 8000;
+            Resources.thawAll(i18nc("@info:status", "активная вкладка не отвечает"));
+        }
         hangTimer.restart();
     }
     onCurrentChanged: if (current) Qt.callLater(checkResponsive)

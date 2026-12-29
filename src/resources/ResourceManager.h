@@ -100,6 +100,9 @@ public:
     int memoryBudgetPercent() const { return m_memoryBudgetPercent; }
     void setMemoryBudgetPercent(int);
     int cpuCores() const { return m_cpuCores; }
+    // Вкладку только что разморозили: её память подкачивается обратно, и
+    // несколько секунд она может не отвечать — это не зависание.
+    Q_INVOKABLE bool recentlyThawed(int uid) const;
     void setCpuCores(int);
     int bigCores() const { return m_bigCores; }
     void setBigCores(int);
@@ -152,6 +155,7 @@ private:
         bool frozen = false;
         int weight = 0;
         int cpuSet = -1; // к каким ядрам привязан: CpuSet, -1 — ещё не привязан
+        QDateTime thawedAt; // когда последний раз разморожен
         quint64 lastCpuUsec = 0;
         quint64 memory = 0;
         double cpuCores = 0;

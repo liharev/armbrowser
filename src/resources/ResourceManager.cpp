@@ -400,8 +400,11 @@ void ResourceManager::setGroupFrozen(Group& group, bool frozen)
         ok = m_cgroup.setFrozen(group.name, frozen);
     else
         ok = ::kill(group.pid, frozen ? SIGSTOP : SIGCONT) == 0; // резервный режим
-    if (ok)
+    if (ok) {
+        if (group.frozen && !frozen)
+            group.thawedAt = QDateTime::currentDateTimeUtc();
         group.frozen = frozen;
+    }
     if (qEnvironmentVariableIntValue("ARMBROWSER_DEBUG_LAYOUT") == 1)
         qInfo("ARMZOOM %s %s (pid %d)%s", frozen ? "freeze" : "thaw", qPrintable(group.name), int(group.pid), ok ? "" : " failed");
     if (ok && frozen)
@@ -441,10 +444,19 @@ void ResourceManager::reclaimFrozen(Group& group)
     group.lastReclaim = QDateTime::currentDateTimeUtc();
 }
 
+bool ResourceManager::recentlyThawed(int uid) const
+{
+    const auto pid = m_uidToPid.value(uid);
+    const auto it = m_groups.constFind(pid);
+    return it != m_groups.cend() && it->thawedAt.isValid() && it->thawedAt.secsTo(QDateTime::currentDateTimeUtc()) < 30;
+}
+
 void ResourceManager::thawTab(int uid)
 {
     if (Group* group = groupForUid(uid)) {
         setGroupFrozen(*group, false);
+        // Сразу на быстрые ядра: страница быстрее подкачается и оживёт.
+        setGroupCpus(*group, ForegroundCpus);
         if (m_cgroup.isActive() && group->weight != kActiveWeight) {
             m_cgroup.setCpuWeight(group->name, kActiveWeight);
             group->weight = kActiveWeight;
@@ -906,6 +918,13 @@ void ResourceManager::applyPolicy()
         }
         if (keepAwake(tab, m_tabs->viewAt(i)))
             continue;
+        // Уже замороженная вкладка остаётся замороженной, пока её не откроют:
+        // иначе при колебаниях нехватки памяти вкладки то замораживались, то
+        // размораживались (и подкачивались обратно) по нескольку раз в минуту.
+        if (const Group* g = groupForUid(tab.uid); g && g->frozen) {
+            freezable.insert(tab.uid);
+            continue;
+        }
         const qint64 idleSec = tab.lastActive.secsTo(now);
         if (idleSec >= qint64(m_unloadAfterMinutes) * 60) {
             unloadIndexes << i;
