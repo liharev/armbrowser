@@ -731,7 +731,7 @@ void ArmWebView::trackResource(WebKitWebResource* resource)
             // через несколько минут печатают саму страницу. Для сайтов
             // печати PDF забираем сами — в окно просмотра с диалогом печати.
             const QString pageHost = self->url().host();
-            const bool printSite = pageHost == QLatin1String("docs.google.com");
+            const bool printSite = isPrintFrameSite(pageHost);
             qInfo("armbrowser: PDF среди ресурсов страницы: %s на %s%s", qPrintable(UrlUtils::originForLog(QString::fromUtf8(webkit_web_resource_get_uri(r)))),
                 qPrintable(pageHost), printSite ? " — в окно просмотра для печати" : "");
             if (printSite)
@@ -751,6 +751,17 @@ void ArmWebView::trackResource(WebKitWebResource* resource)
     g_signal_connect(resource, "failed", G_CALLBACK(done), this);
 }
 
+bool ArmWebView::isPrintFrameSite(const QString& host)
+{
+    static const QStringList hosts = [] {
+        QStringList list { QStringLiteral("docs.google.com") };
+        // Для проверки на локальном сервере.
+        list += qEnvironmentVariable("ARMBROWSER_PRINT_FRAME_HOSTS").split(QLatin1Char(','), Qt::SkipEmptyParts);
+        return list;
+    }();
+    return hosts.contains(host);
+}
+
 void ArmWebView::openResourcePdfForPrinting(WebKitWebResource* resource)
 {
     struct Job {
@@ -760,8 +771,8 @@ void ArmWebView::openResourcePdfForPrinting(WebKitWebResource* resource)
     // Один и тот же PDF может прийти дважды: ответом fetch и тем же файлом
     // через blob: для <embed> — второе окно не нужно.
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (now - m_lastResourcePdfMs < 20000)
-        return;
+    if (now - m_lastResourcePdfMs < 20000 || now - m_lastFramePdfMs < 20000)
+        return; // уже открыт через фрейм
     m_lastResourcePdfMs = now;
     auto* job = new Job { this, title() };
     m_skipNextPagePrint = true;
@@ -1494,10 +1505,16 @@ gboolean ArmWebView::onDecidePolicy(WebKitWebView* webView, WebKitPolicyDecision
         }
         if (g_strcmp0(mime, "application/pdf") != 0 && g_strcmp0(mime, "application/x-pdf") != 0)
             return FALSE;
-        if (attachment)
-            return FALSE; // явная загрузка файла
         const QString uri = QString::fromUtf8(webkit_uri_response_get_uri(r));
         const bool subframe = !webkit_response_policy_decision_is_main_frame_main_resource(response);
+        // Google Документы и Таблицы печатают для Firefox так: загружают PDF
+        // (с Content-Disposition: attachment) в скрытый фрейм, а Firefox
+        // показывает PDF-вложения в своём просмотрщике, а не скачивает, и
+        // печатает его. Для таких сайтов PDF во фрейме — печать, а не загрузка.
+        if (attachment && !(subframe && isPrintFrameSite(self->url().host())))
+            return FALSE; // явная загрузка файла
+        if (attachment)
+            qInfo("armbrowser: PDF-вложение во фрейме %s — в окно просмотра для печати", qPrintable(self->url().host()));
         self->m_pdfViews.insert(uri, subframe);
         if (subframe)
             self->m_lastFramePdfMs = QDateTime::currentMSecsSinceEpoch();

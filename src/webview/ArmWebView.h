@@ -361,6 +361,7 @@ private:
     void untrackResource(WebKitWebResource*);
     void checkNetworkStall();
     void openResourcePdfForPrinting(WebKitWebResource*);
+    static bool isPrintFrameSite(const QString& host);
     bool m_skipNextPagePrint = false;
     qint64 m_lastResourcePdfMs = 0;
     qint64 m_skipNextPagePrintUntilMs = 0;
