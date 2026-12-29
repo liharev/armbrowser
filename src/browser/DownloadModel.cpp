@@ -189,7 +189,9 @@ static bool pdfRequestsPrint(const QString& path)
     if (!data.contains("/OpenAction") && !data.contains("/JavaScript"))
         return false;
     auto mentionsPrint = [](const QByteArray& text) {
-        return text.contains("print(") || text.contains("print (") || text.contains("/N /Print") || text.contains("/N/Print");
+        // В строках PDF скобки экранируются: «this.print\(…\)».
+        return text.contains("print(") || text.contains("print (") || text.contains("print\\(")
+            || text.contains("/N /Print") || text.contains("/N/Print");
     };
     if (mentionsPrint(data))
         return true;
