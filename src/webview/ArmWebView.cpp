@@ -434,6 +434,7 @@ void ArmWebView::connectSignals()
                 Printing::finishPrintRequest(webView);
                 return TRUE;
             }
+            qInfo("armbrowser: страница %s вызвала печать", qPrintable(self->url().host()));
             Q_EMIT self->printRequested();
             return TRUE;
         }), this);
@@ -1340,8 +1341,11 @@ void ArmWebView::proceedDespiteCertificate()
     webkit_web_view_load_uri(m_webView.get(), uri.constData());
 }
 
-WebKitWebView* ArmWebView::onCreate(WebKitWebView* webView, WebKitNavigationAction*, ArmWebView* self)
+WebKitWebView* ArmWebView::onCreate(WebKitWebView* webView, WebKitNavigationAction* action, ArmWebView* self)
 {
+    if (qEnvironmentVariableIntValue("ARMBROWSER_DEBUG_CONSOLE") == 1)
+        qInfo("armbrowser: новое окно со страницы %s, по действию пользователя: %s", qPrintable(self->url().host()),
+            webkit_navigation_action_is_user_gesture(action) ? "да" : "нет");
     WebKitWebView* newView = WebEngine::instance()->createRelatedWebView(webView);
     if (!newView)
         return nullptr;

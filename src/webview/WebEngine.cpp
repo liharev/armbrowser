@@ -353,6 +353,37 @@ WebKitWebView* WebEngine::createWebView()
     // скомпилированный фильтр общий и памяти на вкладку почти не занимает.
     auto userContent = GRef<WebKitUserContentManager>::adopt(webkit_user_content_manager_new());
     AdBlocker::instance()->registerContentManager(userContent.get());
+    // Отладка печати в Google Документах и Таблицах (вместе с
+    // ARMBROWSER_DEBUG_CONSOLE=1): какие окна, фреймы, файлы и вызовы печати
+    // делает страница. Только тип и сайт, без пути (в нём номер документа).
+    if (qEnvironmentVariableIntValue("ARMBROWSER_DEBUG_CONSOLE") == 1) {
+        static const char kPrintProbe[] = R"JS((function () {
+  const short = u => { try { const x = new URL(String(u), location.href); return x.protocol + '//' + x.host + '/' + (x.pathname.split('/')[1] || ''); } catch (e) { return String(u).slice(0, 20); } };
+  const log = (...a) => console.log('DOCSPRINT', (window === top ? 'top' : 'frame'), ...a);
+  const origPrint = window.print;
+  window.print = function () { log('print()'); return origPrint.apply(this, arguments); };
+  const origOpen = window.open;
+  window.open = function (u, n, f) { const w = origOpen.apply(this, arguments); log('open', short(u || ''), 'result', w ? 'window' : 'null'); return w; };
+  const origCreate = URL.createObjectURL;
+  URL.createObjectURL = function (o) { log('createObjectURL', o && o.type, o && o.size); return origCreate.apply(this, arguments); };
+  const desc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src');
+  Object.defineProperty(HTMLIFrameElement.prototype, 'src', { get: desc.get, set(v) { log('iframe.src', short(v)); desc.set.call(this, v); }, configurable: true });
+  for (const T of [HTMLEmbedElement, HTMLObjectElement]) {
+    const k = T === HTMLObjectElement ? 'data' : 'src';
+    const d = Object.getOwnPropertyDescriptor(T.prototype, k);
+    if (d) Object.defineProperty(T.prototype, k, { get: d.get, set(v) { log(T.name + '.' + k, short(v)); d.set.call(this, v); }, configurable: true });
+  }
+  const origFetch = window.fetch;
+  window.fetch = function (r) { return origFetch.apply(this, arguments).then(resp => { const t = resp.headers.get('content-type') || ''; if (!/json|javascript|css|image|font|html|protobuf|text\/plain/.test(t)) log('fetch', short(resp.url), t); return resp; }); };
+  addEventListener('beforeprint', () => log('beforeprint'));
+  addEventListener('afterprint', () => log('afterprint'));
+})();)JS";
+        static const char* const kDocs[] = { "https://docs.google.com/*", nullptr };
+        WebKitUserScript* script = webkit_user_script_new(kPrintProbe, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kDocs, nullptr);
+        webkit_user_content_manager_add_script(userContent.get(), script);
+        webkit_user_script_unref(script);
+    }
     // Как представляться отдельным сайтам («Представление для сайтов»):
     // встроенные правила для Документов и Telegram и свои правила.
     installIdentityScripts(userContent.get());
