@@ -76,19 +76,19 @@ index aa939ae7..eb902cd6 100644
  {
      return m_client ? m_client->isCompositionRequiredOrOngoing() : false;
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.h b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.h
-index fca96e8b..4c2233ee 100644
+index fca96e8b..0b8b14ed 100644
 --- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.h
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.h
-@@ -222,6 +222,9 @@ private:
+@@ -202,6 +202,9 @@ public:
+     void flushCompositingState(const OptionSet<CompositionReason>&, bool = false);
  
-     bool needsBackingStore() const;
-     void purgeBackingStores();
+     bool hasPendingTilesCreation() const { assertIsMainThread(); return m_pendingTilesCreation; }
 +    // armbrowser: drop the tiles of a hidden page (main thread). The
 +    // compositor frees them on its next state flush.
-+    bool purgeTilesForHiddenPage();
- 
- #if ENABLE(DAMAGE_TRACKING)
-     void addDamage(Damage&&) WTF_REQUIRES_LOCK(m_lock);
++    WEBCORE_EXPORT bool purgeTilesForHiddenPage();
+     bool hasPendingBackingStoreTileUpdates() const;
+     void processPendingBackingStoreTileUpdates();
+     bool isCompositionRequiredOrOngoing() const;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
 index c1787e09..57752ade 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
@@ -145,7 +145,7 @@ index 3138e165..7fef331e 100644
      void setLayerTreeStateIsFrozen(bool);
      void updateRenderingWithForcedRepaintAsync(CompletionHandler<void()>&&);
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index e2617c9b..b46e7150 100644
+index e2617c9b..90d3b0d4 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 @@ -325,6 +325,9 @@ void LayerTreeHost::resume()
@@ -168,14 +168,14 @@ index e2617c9b..b46e7150 100644
 +    // viewport each), hundreds of megabytes of memory shared with the GPU
 +    // for web applications. Drop them; resume() repaints.
 +    unsigned layers = 0;
-+    auto purge = [&layers](GraphicsLayer& layer) {
-+        if (downcast<GraphicsLayerCoordinated>(layer).coordinatedPlatformLayer().purgeTilesForHiddenPage())
-+            ++layers;
-+    };
-+    if (m_rootCompositingLayer)
-+        GraphicsLayer::traverse(*m_rootCompositingLayer, purge);
-+    if (m_overlayCompositingLayer)
-+        GraphicsLayer::traverse(*m_overlayCompositingLayer, purge);
++    for (auto* root : { m_rootCompositingLayer, m_overlayCompositingLayer }) {
++        if (!root)
++            continue;
++        GraphicsLayer::traverse(*root, [&layers](GraphicsLayer& layer) {
++            if (downcast<GraphicsLayerCoordinated>(layer).coordinatedPlatformLayer().purgeTilesForHiddenPage())
++                ++layers;
++        });
++    }
 +    if (!layers)
 +        return;
 +    m_tilesPurgedForHiddenPage = true;
