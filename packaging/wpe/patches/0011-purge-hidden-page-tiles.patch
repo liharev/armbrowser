@@ -1,0 +1,247 @@
+diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxy.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxy.cpp
+index 5dc51c0d..624f5ddd 100644
+--- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxy.cpp
++++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxy.cpp
+@@ -114,6 +114,28 @@ void CoordinatedBackingStoreProxy::invalidate()
+     setAffectedByTransformAnimation(false);
+ }
+ 
++void CoordinatedBackingStoreProxy::removeAllTiles()
++{
++    assertIsMainThread();
++    if (m_tiles.isEmpty())
++        return;
++
++    Vector<uint32_t> tilesToRemove;
++    tilesToRemove.reserveInitialCapacity(m_tiles.size());
++    for (const auto& tile : m_tiles.values())
++        tilesToRemove.append(tile.id);
++    m_tiles.clear();
++    // Forget the geometry so that the next update sees it as changed and
++    // creates the tiles again.
++    m_visibleRect = { };
++    m_coverRect = { };
++    m_keepRect = { };
++    m_pendingTileCreation = false;
++
++    Locker locker { m_update.lock };
++    m_update.pending.appendUpdate({ }, { }, WTF::move(tilesToRemove));
++}
++
+ void CoordinatedBackingStoreProxy::setAffectedByTransformAnimation(bool affectedByTransformAnimation)
+ {
+     if (affectedByTransformAnimation && !m_animatedBackingStoreClient)
+diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxy.h b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxy.h
+index 07d60fbf..d48cb809 100644
+--- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxy.h
++++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxy.h
+@@ -50,6 +50,10 @@ public:
+ 
+     void invalidate();
+ 
++    // armbrowser: drop every tile of a page that has been hidden for a while;
++    // the next update with tile creation recreates and repaints them.
++    void removeAllTiles();
++
+     class Update {
+         WTF_MAKE_NONCOPYABLE(Update);
+     public:
+diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.cpp
+index aa939ae7..eb902cd6 100644
+--- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.cpp
++++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.cpp
+@@ -928,6 +928,24 @@ void CoordinatedPlatformLayer::purgeBackingStores()
+         m_contentsBuffer.pending = nullptr;
+ }
+ 
++bool CoordinatedPlatformLayer::purgeTilesForHiddenPage()
++{
++    assertIsMainThread();
++    RefPtr<CoordinatedBackingStoreProxy> backingStoreProxy;
++    {
++        Locker locker { m_lock };
++        backingStoreProxy = m_backingStoreProxy;
++    }
++    if (!backingStoreProxy)
++        return false;
++
++    backingStoreProxy->removeAllTiles();
++    m_dirtyRegion.clear();
++    m_pendingTilesCreation = false;
++    m_needsTilesUpdate = true;
++    return true;
++}
++
+ bool CoordinatedPlatformLayer::isCompositionRequiredOrOngoing() const
+ {
+     return m_client ? m_client->isCompositionRequiredOrOngoing() : false;
+diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.h b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.h
+index fca96e8b..4c2233ee 100644
+--- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.h
++++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.h
+@@ -222,6 +222,9 @@ private:
+ 
+     bool needsBackingStore() const;
+     void purgeBackingStores();
++    // armbrowser: drop the tiles of a hidden page (main thread). The
++    // compositor frees them on its next state flush.
++    bool purgeTilesForHiddenPage();
+ 
+ #if ENABLE(DAMAGE_TRACKING)
+     void addDamage(Damage&&) WTF_REQUIRES_LOCK(m_lock);
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
+index c1787e09..57752ade 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.cpp
+@@ -344,6 +344,7 @@ void DrawingAreaCoordinatedGraphics::suspendPainting()
+         m_renderer->suspend();
+ 
+     m_isPaintingSuspended = true;
++    m_releasedMemoryWhileHidden = false;
+     m_releaseMemoryTimer.startOneShot(10_s);
+ }
+ 
+@@ -351,7 +352,16 @@ void DrawingAreaCoordinatedGraphics::releaseMemoryTimerFired()
+ {
+     if (!m_isPaintingSuspended)
+         return;
+-    releaseMemory(WTF::Critical::Yes); // armbrowser: graphics only, not WebCore caches
++    if (!m_releasedMemoryWhileHidden) {
++        releaseMemory(WTF::Critical::Yes); // armbrowser: graphics only, not WebCore caches
++        m_releasedMemoryWhileHidden = true;
++        // armbrowser: a page still hidden a minute later is not being flipped
++        // to and from: drop its layer tiles too (repainted when shown).
++        m_releaseMemoryTimer.startOneShot(50_s);
++        return;
++    }
++    if (m_renderer)
++        m_renderer->purgeTilesForHiddenPage();
+ }
+ 
+ void DrawingAreaCoordinatedGraphics::resumePainting()
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
+index 8a70880d..82b8e8ce 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphicsGLib.h
+@@ -133,6 +133,7 @@ private:
+     // freezes its process; a frozen process can't react to memory pressure.
+     void releaseMemoryTimerFired();
+     RunLoop::Timer m_releaseMemoryTimer;
++    bool m_releasedMemoryWhileHidden { false };
+ 
+     std::unique_ptr<FrameRenderer> m_renderer;
+ 
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
+index 3138e165..7fef331e 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/FrameRenderer.h
+@@ -79,6 +79,8 @@ public:
+ #endif
+ 
+     virtual void releaseMemory(WTF::Critical) = 0;
++    // armbrowser: free the tiles of a page hidden for a while.
++    virtual void purgeTilesForHiddenPage() { }
+ 
+     void setLayerTreeStateIsFrozen(bool);
+     void updateRenderingWithForcedRepaintAsync(CompletionHandler<void()>&&);
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
+index e2617c9b..b46e7150 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
+@@ -325,6 +325,9 @@ void LayerTreeHost::resume()
+ {
+     m_compositor->resume();
+     FrameRenderer::resume();
++    // armbrowser: the tiles were dropped while hidden; paint them again.
++    if (std::exchange(m_tilesPurgedForHiddenPage, false))
++        scheduleRenderingUpdate();
+ }
+ 
+ GraphicsLayerFactory* LayerTreeHost::graphicsLayerFactory()
+@@ -609,6 +612,26 @@ void LayerTreeHost::releaseMemory(WTF::Critical critical)
+     m_compositor->releaseMemory(critical);
+ }
+ 
++void LayerTreeHost::purgeTilesForHiddenPage()
++{
++    // armbrowser: a hidden page keeps the tiles of all its layers (twice the
++    // viewport each), hundreds of megabytes of memory shared with the GPU
++    // for web applications. Drop them; resume() repaints.
++    unsigned layers = 0;
++    auto purge = [&layers](GraphicsLayer& layer) {
++        if (downcast<GraphicsLayerCoordinated>(layer).coordinatedPlatformLayer().purgeTilesForHiddenPage())
++            ++layers;
++    };
++    if (m_rootCompositingLayer)
++        GraphicsLayer::traverse(*m_rootCompositingLayer, purge);
++    if (m_overlayCompositingLayer)
++        GraphicsLayer::traverse(*m_overlayCompositingLayer, purge);
++    if (!layers)
++        return;
++    m_tilesPurgedForHiddenPage = true;
++    m_compositor->purgeTilesForHiddenPage();
++}
++
+ } // namespace WebKit
+ 
+ #endif // USE(COORDINATED_GRAPHICS)
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
+index 4096303f..2a6dd067 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.h
+@@ -115,6 +115,7 @@ private:
+     void sizeDidChange() override;
+     void backgroundColorDidChange() override;
+     void releaseMemory(WTF::Critical) override;
++    void purgeTilesForHiddenPage() override;
+     bool ensureDrawing() override;
+     void fillGLInformation(RenderProcessInfo&&, CompletionHandler<void(RenderProcessInfo&&)>&&) override;
+     WebCore::GraphicsLayerFactory* graphicsLayerFactory() override;
+@@ -140,6 +141,7 @@ private:
+     const Ref<CoordinatedSceneState> m_sceneState;
+     WebCore::GraphicsLayer* m_rootCompositingLayer { nullptr };
+     WebCore::GraphicsLayer* m_overlayCompositingLayer { nullptr };
++    bool m_tilesPurgedForHiddenPage { false };
+     bool m_pendingResize { false };
+     bool m_pendingForceRepaint { false };
+     bool m_waitUntilPaintingComplete { false };
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
+index 48944dc4..323191d4 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
+@@ -882,6 +882,23 @@ void ThreadedCompositor::releaseMemory(WTF::Critical critical)
+     });
+ }
+ 
++void ThreadedCompositor::purgeTilesForHiddenPage()
++{
++    // armbrowser: apply the tile removals now (the page is hidden, so no
++    // frame would do it). As in invalidate(), the GL context only has to be
++    // made current without Skia.
++    m_workQueue->dispatchSync([this] {
++        if (!m_sceneState)
++            return;
++        if (!m_useSkia && (!m_context || !m_context->makeContextCurrent()))
++            return;
++        m_sceneState->flushCompositingState(CompositionReason::RenderingUpdate, m_useSkia);
++        // The tile textures go back to BitmapTexturePool, whose timer on the
++        // main thread deletes unused ones.
++        PlatformDisplay::sharedDisplay().skiaReleaseUnusedResources(WTF::Critical::Yes);
++    });
++}
++
+ } // namespace WebKit
+ 
+ #endif // USE(COORDINATED_GRAPHICS)
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
+index 30c6b9ee..98bfa5d2 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
+@@ -111,6 +111,7 @@ public:
+     void fillGLInformation(RenderProcessInfo&&, CompletionHandler<void(RenderProcessInfo&&)>&&);
+ 
+     void releaseMemory(WTF::Critical);
++    void purgeTilesForHiddenPage();
+ 
+     sk_sp<GrContextThreadSafeProxy> threadSafeGrContext() const { return m_threadSafeGrContext; }
+ 
