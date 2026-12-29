@@ -15,6 +15,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <vector>
 #include <QEvent>
 #include <QFileInfo>
 #include <QFont>
@@ -388,6 +389,105 @@ WebKitWebView* WebEngine::createWebView()
             WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kDocs, nullptr);
         webkit_user_content_manager_add_script(userContent.get(), script);
         webkit_user_script_unref(script);
+    }
+    // Отладка: какие сведения о браузере собирают скрипты страницы
+    // (ARMBROWSER_DEBUG_PROBE=сайт1,сайт2). Для этих сайтов страница и её
+    // фреймы получают «счётчик обращений»: какие свойства и функции браузера
+    // прочитаны, что движок ответил, и что ушло на сервер — до шифрования
+    // (большие строки из JSON.stringify, тела fetch/XHR/sendBeacon). Записи
+    // идут в журнал браузера строками «armbrowser: probe …».
+    if (const QByteArray probeHosts = qgetenv("ARMBROWSER_DEBUG_PROBE"); !probeHosts.isEmpty()) {
+        webkit_user_content_manager_register_script_message_handler(userContent.get(), "armprobe", nullptr);
+        g_signal_connect(userContent.get(), "script-message-received::armprobe", G_CALLBACK(+[](WebKitUserContentManager*, JSCValue* value, gpointer) {
+            char* text = jsc_value_to_string(value);
+            const QByteArray line(text);
+            g_free(text);
+            for (const QByteArray& part : line.split('\n'))
+                qInfo("armbrowser: probe %s", part.left(4000).constData());
+        }), nullptr);
+        static const char kApiProbe[] = R"JS((function () {
+  const post = (m) => { try { window.webkit.messageHandlers.armprobe.postMessage(String(m)); } catch (e) {} };
+  const seen = new Map();
+  const where = (window === top ? 'top' : 'frame');
+  const fmt = (v) => {
+    try {
+      if (v === undefined) return 'undefined';
+      if (v === null) return 'null';
+      if (typeof v === 'function') return 'function';
+      if (typeof v === 'object') { const s = JSON.stringify(v); return s === undefined ? Object.prototype.toString.call(v) : s.slice(0, 200); }
+      return String(v).slice(0, 200);
+    } catch (e) { return '?' + e; }
+  };
+  const note = (key, value) => {
+    const k = key + '=' + value;
+    if (seen.has(k)) { seen.set(k, seen.get(k) + 1); return; }
+    seen.set(k, 1);
+    post(where + ' GET ' + key + ' -> ' + value);
+  };
+  const wrapGetter = (proto, name, label) => {
+    if (!proto) return;
+    const d = Object.getOwnPropertyDescriptor(proto, name);
+    if (!d || !d.get || !d.configurable) return;
+    Object.defineProperty(proto, name, { configurable: true, enumerable: d.enumerable, get() { const v = d.get.call(this); note(label + '.' + name, fmt(v)); return v; } });
+  };
+  const wrapMethod = (proto, name, label, showArgs) => {
+    if (!proto || typeof proto[name] !== 'function') return;
+    const orig = proto[name];
+    proto[name] = function (...args) {
+      const v = orig.apply(this, args);
+      const a = showArgs ? '(' + args.map(fmt).join(',').slice(0, 200) + ')' : '()';
+      if (v && typeof v.then === 'function') v.then(r => note(label + '.' + name + a, 'Promise:' + fmt(r)), e => note(label + '.' + name + a, 'Rejected:' + e));
+      else note(label + '.' + name + a, fmt(v));
+      return v;
+    };
+  };
+  for (const n of Object.getOwnPropertyNames(Navigator.prototype)) wrapGetter(Navigator.prototype, n, 'navigator');
+  for (const n of Object.getOwnPropertyNames(Screen.prototype)) wrapGetter(Screen.prototype, n, 'screen');
+  ['devicePixelRatio','innerWidth','innerHeight','outerWidth','outerHeight','screenX','screenY'].forEach(n => wrapGetter(window, n, 'window'));
+  wrapMethod(Date.prototype, 'getTimezoneOffset', 'Date');
+  wrapMethod(Intl.DateTimeFormat.prototype, 'resolvedOptions', 'Intl.DateTimeFormat');
+  wrapMethod(HTMLCanvasElement.prototype, 'getContext', 'canvas', true);
+  wrapMethod(HTMLCanvasElement.prototype, 'toDataURL', 'canvas', true);
+  for (const C of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) if (C) {
+    wrapMethod(C.prototype, 'getParameter', C.name, true);
+    wrapMethod(C.prototype, 'getExtension', C.name, true);
+    wrapMethod(C.prototype, 'getSupportedExtensions', C.name);
+    wrapMethod(C.prototype, 'getShaderPrecisionFormat', C.name, true);
+    wrapMethod(C.prototype, 'getContextAttributes', C.name);
+  }
+  if (window.CanvasRenderingContext2D) { wrapMethod(CanvasRenderingContext2D.prototype, 'measureText', 'ctx2d', true); wrapMethod(CanvasRenderingContext2D.prototype, 'getImageData', 'ctx2d', true); }
+  if (window.MediaDevices) wrapMethod(MediaDevices.prototype, 'enumerateDevices', 'mediaDevices');
+  if (window.Permissions) wrapMethod(Permissions.prototype, 'query', 'permissions', true);
+  if (window.FontFaceSet) wrapMethod(FontFaceSet.prototype, 'check', 'fonts', true);
+  if (window.matchMedia) { const mm = window.matchMedia; window.matchMedia = function (q) { const r = mm.call(window, q); note('matchMedia(' + q + ')', r.matches); return r; }; }
+  for (const A of [window.AudioContext, window.OfflineAudioContext, window.webkitAudioContext]) if (A) note('audio.' + A.name, 'present');
+  const stringify = JSON.stringify;
+  JSON.stringify = function (...args) { const r = stringify.apply(this, args); if (typeof r === 'string' && r.length > 200) post(where + ' JSON ' + r.length + ' ' + r.slice(0, 3500)); return r; };
+  const fetchOrig = window.fetch;
+  window.fetch = function (input, init) { try { const b = init && init.body; post(where + ' FETCH ' + (init && init.method || 'GET') + ' ' + String(input && input.url || input).replace(/\?.*/, '') + ' body ' + (typeof b === 'string' ? b.length + ' ' + b.slice(0, 1500) : fmt(b))); } catch (e) {} return fetchOrig.apply(this, arguments); };
+  const xsend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (b) { try { post(where + ' XHR body ' + (typeof b === 'string' ? b.length + ' ' + b.slice(0, 1500) : fmt(b))); } catch (e) {} return xsend.apply(this, arguments); };
+  if (navigator.sendBeacon) { const sb = navigator.sendBeacon; navigator.sendBeacon = function (u, b) { post(where + ' BEACON ' + String(u).replace(/\?.*/, '') + ' ' + (typeof b === 'string' ? b.slice(0, 1500) : fmt(b))); return sb.apply(navigator, arguments); }; }
+  if (crypto && crypto.subtle) { const enc = crypto.subtle.encrypt; crypto.subtle.encrypt = function (alg, key, data) { try { post(where + ' ENCRYPT ' + fmt(alg) + ' ' + new TextDecoder().decode(data).slice(0, 3500)); } catch (e) { post(where + ' ENCRYPT ' + fmt(alg)); } return enc.apply(this, arguments); }; }
+  window.addEventListener('error', e => post(where + ' JSERROR ' + e.message + ' @' + String(e.filename).replace(/\?.*/, '') + ':' + e.lineno));
+  window.addEventListener('unhandledrejection', e => post(where + ' REJECTION ' + fmt(e.reason && (e.reason.message || e.reason))));
+  setTimeout(() => post(where + ' SUMMARY ' + seen.size + ' distinct reads'), 15000);
+})();)JS";
+        QList<QByteArray> patterns;
+        for (const QByteArray& host : probeHosts.split(',')) {
+            if (host.trimmed().isEmpty())
+                continue;
+            patterns << "https://" + host.trimmed() + "/*" << "https://*." + host.trimmed() + "/*";
+        }
+        std::vector<const char*> allow;
+        for (const QByteArray& pattern : patterns)
+            allow.push_back(pattern.constData());
+        allow.push_back(nullptr);
+        WebKitUserScript* script = webkit_user_script_new(kApiProbe, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, allow.data(), nullptr);
+        webkit_user_content_manager_add_script(userContent.get(), script);
+        webkit_user_script_unref(script);
+        qInfo("armbrowser: probe включён для %s", probeHosts.constData());
     }
     // Как представляться отдельным сайтам («Представление для сайтов»):
     // встроенные правила для Документов и Telegram и свои правила.
