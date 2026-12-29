@@ -31,6 +31,7 @@
 #include "adblock/AdBlocker.h"
 #include "browser/Printing.h"
 #include "browser/DownloadModel.h"
+#include "browser/SiteIdentity.h"
 #include "browser/SitePermissions.h"
 #include "browser/UrlUtils.h"
 
@@ -1655,7 +1656,21 @@ gboolean ArmWebView::onDecidePolicy(WebKitWebView* webView, WebKitPolicyDecision
         default:
             break;
         }
-        WebKitWebsitePolicies* policies = webkit_website_policies_new_with_policies("autoplay", autoplay, nullptr);
+        WebKitWebsitePolicies* policies = nullptr;
+        // «Представление для сайтов»: строка браузера для документа — силами
+        // движка. Тогда её видят и заголовки запросов, и navigator.userAgent,
+        // и воркеры страницы, и её service worker (он получает строку от
+        // документа). Раньше строка подменялась только в заголовках запросов
+        // страницы и в navigator страницы, а service worker и воркеры
+        // представлялись «WebKit на Linux» — Ozon видел у одного посетителя
+        // два разных браузера и блокировал (инцидент fab_ при прокрутке).
+        const QString agent = webkit_navigation_action_is_main_frame(action)
+            ? SiteIdentity::instance()->userAgentForHost(url.host())
+            : QString();
+        if (!agent.isEmpty())
+            policies = webkit_website_policies_new_with_policies("autoplay", autoplay, "custom-user-agent", agent.toUtf8().constData(), nullptr);
+        else
+            policies = webkit_website_policies_new_with_policies("autoplay", autoplay, nullptr);
         webkit_policy_decision_use_with_policies(decision, policies);
         g_object_unref(policies);
         return TRUE;

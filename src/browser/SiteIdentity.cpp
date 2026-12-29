@@ -111,6 +111,25 @@ void SiteIdentity::save() const
     fresh.sync();
 }
 
+QString SiteIdentity::userAgentForHost(const QString& rawHost) const
+{
+    const QString host = rawHost.toLower();
+    if (host.isEmpty())
+        return {};
+    const QList<Rule> rules = effectiveRules();
+    for (QString h = host; !h.isEmpty();) {
+        for (const Rule& r : rules) {
+            if (r.host == h)
+                return identityFor(r.browser, r.device, r.system).userAgent;
+        }
+        const int dot = h.indexOf(QLatin1Char('.'));
+        if (dot < 0)
+            break;
+        h = h.mid(dot + 1);
+    }
+    return {};
+}
+
 QList<SiteIdentity::Rule> SiteIdentity::effectiveRules() const
 {
     QList<Rule> result;

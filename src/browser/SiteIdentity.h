@@ -59,6 +59,9 @@ public:
     // Действующие правила (с учётом изменённых и удалённых встроенных).
     QList<Rule> effectiveRules() const;
     static Identity identityFor(Browser, Device, System);
+    // Строка User-Agent правила для узла (сам узел или ближайший
+    // родительский домен с правилом); пусто — правила нет.
+    QString userAgentForHost(const QString& host) const;
 
     Q_INVOKABLE void setRule(const QString& host, int browser, int device, int system);
     Q_INVOKABLE void removeRule(const QString& host);
