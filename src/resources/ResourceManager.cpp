@@ -744,10 +744,12 @@ void ResourceManager::computeLoad()
     // занимают видеобуферы, а позади — zram и swap на SSD. Нехватка — когда
     // свободной памяти мало И программы уже ждут её (PSI) или подкачка почти
     // заполнена. С запасом на выход, чтобы сообщение не мигало.
+    // Порог — заметное ожидание (20 % времени за 10 с): короткие всплески
+    // подкачки при переключении вкладок — норма. Сообщение гаснет, как только
+    // ожидание спало ниже 10 % или память освободилась.
     const bool swapNearlyFull = m_swapTotal == 0 || m_swapFree < m_swapTotal / 10;
-    const bool waiting = m_systemMemoryPressure >= (m_systemMemoryLow ? 2.0 : 5.0);
-    const quint64 reserve = m_systemMemoryLow ? m_systemReserve + m_systemReserve / 4 : m_systemReserve;
-    m_systemMemoryLow = m_systemAvailable < reserve && (waiting || swapNearlyFull);
+    const bool waiting = m_systemMemoryPressure >= (m_systemMemoryLow ? 10.0 : 20.0);
+    m_systemMemoryLow = m_systemAvailable < m_systemReserve && (waiting || swapNearlyFull);
 
     // Уровень — по расходу самого браузера и по реальному давлению памяти
     // (PSI: процессы ждут память), а не по объёму свободной памяти: при
@@ -858,6 +860,21 @@ void ResourceManager::applyCpuSettings()
     applyPolicy();
 }
 
+// Сайт вкладки — зарегистрированный домен (workspace.vk.ru → vk.ru): так
+// WebKit делит процессы, и Service Worker сайта работает в процессе одной
+// из его вкладок.
+static QString siteOf(const QUrl& url)
+{
+    const QStringList labels = url.host().toLower().split(QLatin1Char('.'), Qt::SkipEmptyParts);
+    if (labels.size() <= 2)
+        return labels.join(QLatin1Char('.'));
+    static const QSet<QString> secondLevel { QStringLiteral("com"), QStringLiteral("net"), QStringLiteral("org"),
+        QStringLiteral("co"), QStringLiteral("gov"), QStringLiteral("edu"), QStringLiteral("ac"),
+        QStringLiteral("msk"), QStringLiteral("spb") };
+    const int keep = secondLevel.contains(labels.at(labels.size() - 2)) ? 3 : 2;
+    return labels.mid(labels.size() - keep).join(QLatin1Char('.'));
+}
+
 void ResourceManager::applyPolicy()
 {
     if (!m_tabs)
@@ -902,12 +919,33 @@ void ResourceManager::applyPolicy()
             freezable.insert(tab.uid);
     }
 
+    // Сайты, у которых есть незамороженная вкладка. Их вкладки не
+    // замораживаем: Service Worker сайта (через него идут запросы всех его
+    // вкладок — VK WorkSpace, eXpress) мог оказаться в процессе фоновой
+    // вкладки, и с её заморозкой зависали бы и открытые вкладки сайта.
+    QHash<int, QString> uidSite;
+    QSet<QString> awakeSites;
+    for (int i = 0; i < m_tabs->rowCount(); ++i) {
+        const auto& tab = m_tabs->tab(i);
+        const QString site = siteOf(tab.url);
+        uidSite.insert(tab.uid, site);
+        if (!tab.unloaded && !freezable.contains(tab.uid) && !site.isEmpty())
+            awakeSites.insert(site);
+    }
+
     const bool freezePaused = m_noFreezeUntil.isValid() && now < m_noFreezeUntil;
     for (Group& g : m_groups) {
         const bool hasCurrent = g.uids.contains(currentUid);
         bool freeze = !freezePaused && !hasCurrent && !g.uids.isEmpty();
         for (int uid : std::as_const(g.uids))
-            freeze = freeze && freezable.contains(uid);
+            freeze = freeze && freezable.contains(uid) && !awakeSites.contains(uidSite.value(uid));
+        if (freeze != g.frozen) {
+            QStringList hosts;
+            for (int uid : std::as_const(g.uids))
+                hosts << uidSite.value(uid);
+            hosts.removeDuplicates();
+            qInfo("armbrowser: %s %s", freeze ? "замораживается" : "размораживается", qPrintable(hosts.join(QLatin1String(", "))));
+        }
         setGroupFrozen(g, freeze);
 
         // Звук и звонки остаются на всех ядрах: им нужна ровная скорость.

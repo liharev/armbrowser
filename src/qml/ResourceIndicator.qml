@@ -352,6 +352,7 @@ QQC2.ToolButton {
                                     Layout.fillWidth: true
                                     itemDelegate: row
                                     subtitle: row.model.unloaded ? i18nc("@info:status", "Выгружена")
+                                        : !indicator ? ""
                                         : row.model.frozen ? i18nc("@info:status %1 memory", "Заморожена · %1", indicator.formatBytes(row.model.memory))
                                         : row.model.memory > 0 ? i18nc("@info:status %1 memory %2 cores", "%1 · %2 ядра", indicator.formatBytes(row.model.memory), indicator.formatCores(row.model.cpu))
                                         : i18nc("@info:status", "Работает")
