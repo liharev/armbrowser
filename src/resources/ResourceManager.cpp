@@ -11,14 +11,17 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QMap>
 #include <QQmlEngine>
 #include <QThread>
 #include <QThreadPool>
 #include <QUrl>
 
 #include <algorithm>
+#include <climits>
 #include <functional>
 #include <csignal>
+#include <sched.h>
 #include <unistd.h>
 
 namespace {
@@ -648,6 +651,74 @@ static bool keepAwake(const TabModel::Tab& tab, const ArmWebView* view)
         || SitePermissions::instance()->keepActive(tab.url);
 }
 
+// Медленные ядра процессора: у RK3588 это четыре Cortex-A55 (0–3) при
+// четырёх Cortex-A76 (4–7). Определяем по cpu_capacity, а без неё — по
+// наибольшей частоте; на одинаковых ядрах набор пуст и ничего не меняется.
+static const QList<int>& littleCpus()
+{
+    static const QList<int> cpus = [] {
+        QMap<int, int> capacity;
+        const int count = int(sysconf(_SC_NPROCESSORS_CONF));
+        for (int cpu = 0; cpu < count; ++cpu) {
+            const QString base = QStringLiteral("/sys/devices/system/cpu/cpu%1/").arg(cpu);
+            QFile file(base + QStringLiteral("cpu_capacity"));
+            if (!file.open(QIODevice::ReadOnly)) {
+                file.setFileName(base + QStringLiteral("cpufreq/cpuinfo_max_freq"));
+                if (!file.open(QIODevice::ReadOnly))
+                    continue;
+            }
+            capacity.insert(cpu, file.readAll().trimmed().toInt());
+        }
+        QList<int> little;
+        if (capacity.isEmpty())
+            return little;
+        int low = INT_MAX, high = 0;
+        for (int value : std::as_const(capacity)) {
+            low = qMin(low, value);
+            high = qMax(high, value);
+        }
+        if (low <= 0 || high <= low * 5 / 4)
+            return little; // ядра одинаковые
+        for (auto it = capacity.cbegin(); it != capacity.cend(); ++it) {
+            if (it.value() == low)
+                little << it.key();
+        }
+        QStringList names;
+        for (int cpu : std::as_const(little))
+            names << QString::number(cpu);
+        qInfo("armbrowser: фоновые вкладки — на медленных ядрах %s", qPrintable(names.join(QLatin1Char(','))));
+        return little;
+    }();
+    return cpus;
+}
+
+// Фоновые вкладки — на медленные ядра, чтобы скрипты в фоне не отнимали
+// быстрые ядра у открытой вкладки и интерфейса. Привязка ставится каждому
+// потоку процесса; новые потоки наследуют её от создающих.
+void ResourceManager::setGroupLittleCores(Group& group, bool little)
+{
+    if (group.littleCores == little || littleCpus().isEmpty() || group.pid <= 0)
+        return;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (little) {
+        for (int cpu : littleCpus())
+            CPU_SET(cpu, &set);
+    } else {
+        const int count = int(sysconf(_SC_NPROCESSORS_CONF));
+        for (int cpu = 0; cpu < count && cpu < CPU_SETSIZE; ++cpu)
+            CPU_SET(cpu, &set);
+    }
+    int changed = 0;
+    const QStringList threads = QDir(QStringLiteral("/proc/%1/task").arg(group.pid)).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString& tid : threads) {
+        if (sched_setaffinity(tid.toInt(), sizeof(set), &set) == 0)
+            ++changed;
+    }
+    if (changed)
+        group.littleCores = little;
+}
+
 void ResourceManager::applyPolicy()
 {
     if (!m_tabs)
@@ -658,9 +729,12 @@ void ResourceManager::applyPolicy()
 
     // Какие вкладки можно заморозить и какие пора выгрузить.
     QSet<int> freezable;
+    QSet<int> mediaUids;
     QList<int> unloadIndexes;
     for (int i = 0; i < m_tabs->rowCount(); ++i) {
         const auto& tab = m_tabs->tab(i);
+        if (const ArmWebView* view = m_tabs->viewAt(i); tab.playingAudio || (view && view->isCapturingMedia()))
+            mediaUids.insert(tab.uid);
         if (i == current) {
             // Открытую вкладку пользователь «разморозил» сам.
             m_manualFrozen.remove(tab.uid);
@@ -696,6 +770,13 @@ void ResourceManager::applyPolicy()
         for (int uid : std::as_const(g.uids))
             freeze = freeze && freezable.contains(uid);
         setGroupFrozen(g, freeze);
+
+        // Звук и звонки остаются на всех ядрах: им нужна ровная скорость.
+        bool media = false;
+        for (int uid : std::as_const(g.uids))
+            media = media || mediaUids.contains(uid);
+        if (!freeze)
+            setGroupLittleCores(g, !hasCurrent && !media);
 
         const int weight = hasCurrent ? kActiveWeight : kBackgroundWeight;
         if (m_cgroup.isActive() && g.weight != weight && m_cgroup.setCpuWeight(g.name, weight))

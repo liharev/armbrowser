@@ -139,6 +139,7 @@ private:
         QSet<int> uids;    // вкладки, которые обслуживает процесс
         bool frozen = false;
         int weight = 0;
+        bool littleCores = false; // процесс ограничен медленными ядрами
         quint64 lastCpuUsec = 0;
         quint64 memory = 0;
         double cpuCores = 0;
@@ -154,6 +155,7 @@ private:
     void sampleSystem(double dtSec);
     void sampleGroups(double dtSec);
     void applyPolicy();
+    void setGroupLittleCores(Group&, bool);
     void updateTabStats();
     void computeLoad();
 
