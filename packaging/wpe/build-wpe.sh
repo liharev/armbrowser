@@ -124,7 +124,9 @@ build_libsoup() {
         --prefix="$PREFIX" --libdir=lib --buildtype=release \
         -Dtests=false -Ddocs=disabled -Dintrospection=disabled -Dvapi=disabled \
         -Dtls_check=false -Dsysprof=disabled -Dautobahn=disabled -Dpkcs11_tests=disabled \
-        -Dgssapi=enabled -Dntlm=enabled -Dbrotli=enabled
+        -Dgssapi=enabled -Dbrotli=enabled -Dntlm=disabled
+    # -Dntlm — только вход Windows по ntlm_auth из winbind (его на плате нет);
+    # сама проверка NTLM в libsoup встроена и работает без него.
     ninja -C build
     ninja -C build install
     cd "$saved_pwd"
