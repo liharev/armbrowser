@@ -102,8 +102,18 @@ set_target_properties(armbrowser-extension PROPERTIES
 )
 install(TARGETS armbrowser-extension DESTINATION ${ARMBROWSER_EXTENSIONS_INSTALL_DIR})
 install(FILES org.armbrowser.ArmBrowser.desktop DESTINATION ${KDE_INSTALL_APPDIR})
-install(FILES icons/org.armbrowser.ArmBrowser.svg icons/org.armbrowser.ArmBrowser-symbolic.svg
+# Значок: светлый вариант — в hicolor (SVG и растровые размеры), тёмный —
+# в Breeze Dark (apps/48 — масштабируемый каталог значков программ 48–256,
+# меньшие размеры тема берёт из него же).
+install(FILES icons/org.armbrowser.ArmBrowser.svg
     DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/scalable/apps)
+foreach(size 16 22 24 32 48 64 96 128 192 256 512)
+    install(FILES icons/light/${size}.png
+        DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/${size}x${size}/apps
+        RENAME org.armbrowser.ArmBrowser.png)
+endforeach()
+install(FILES icons/dark/org.armbrowser.ArmBrowser.svg
+    DESTINATION ${KDE_INSTALL_ICONDIR}/breeze-dark/apps/48)
 qt_add_resources(armbrowser "icons"
     PREFIX "/"
     FILES icons/org.armbrowser.ArmBrowser.svg

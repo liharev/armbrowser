@@ -53,6 +53,11 @@ cat > "$root/DEBIAN/postinst" <<'POSTINST'
 set -e
 if [ "$1" = configure ]; then
     command -v udevadm >/dev/null 2>&1 && udevadm control --reload-rules || true
+    # Новый значок — в кэши тем (GTK читает только кэш, KDE — каталоги).
+    for theme in /usr/share/icons/hicolor /usr/share/icons/breeze-dark; do
+        [ -f "$theme/icon-theme.cache" ] && command -v gtk-update-icon-cache >/dev/null 2>&1 \
+            && gtk-update-icon-cache -q -f "$theme" || true
+    done
     for f in /sys/bus/platform/drivers/panthor/*/profiling; do
         [ -w "$f" ] && echo 1 > "$f" || true
     done

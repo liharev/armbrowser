@@ -1,29 +1,19 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- ARM Browser: шкала скорости со стрелкой-указателем мыши (быстрый и
-     экономный просмотр), без подложки. Цвета средней яркости с более тёмной
-     обводкой: значок одинаково читается на светлой и тёмной теме. -->
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <!-- шкала: дуга 270°, разрыв снизу; тёмный кант + светлая грань -->
-  <path d="M14.32 50.68 A25 25 0 1 1 49.68 50.68" fill="none" stroke="#0e655d" stroke-width="11" stroke-linecap="round"/>
-  <path d="M14.32 50.68 A25 25 0 1 1 49.68 50.68" fill="none" stroke="#26b3a2" stroke-width="7" stroke-linecap="round"/>
-  <!-- деления -->
-  <g stroke="#168a7e" stroke-width="3.4" stroke-linecap="round">
-    <path d="M32 18.5 V14.5"/>
-    <path d="M19.44 25.75 L15.98 23.75"/>
-    <path d="M44.56 25.75 L48.02 23.75"/>
-  </g>
-  <!-- стрелка: древко и наконечник-курсор; тёмный кант, затем заливка -->
-  <g stroke="#a84a14" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M32 33 L40.76 22.6" stroke-width="6.4"/>
-    <path d="M45.78 16.62 L42.74 29.33 L40.76 22.6 L33.77 21.82 Z" fill="#a84a14" stroke-width="2.4"/>
-  </g>
-  <g stroke="#ff8a3d" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M32 33 L40.76 22.6" stroke-width="4.2"/>
-    <path d="M45.78 16.62 L42.74 29.33 L40.76 22.6 L33.77 21.82 Z" fill="#ff8a3d" stroke-width="0.4"/>
-  </g>
-  <!-- ось стрелки -->
-  <circle cx="32" cy="33" r="6.2" fill="#a84a14"/>
-  <circle cx="32" cy="33" r="5" fill="#ff8a3d"/>
-  <circle cx="32" cy="33" r="2.1" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384" viewBox="570 61 384 384">
+<title>Armbrowser — light</title>
+<defs>
+<linearGradient id="arm" x1=".35" y1="0" x2=".48" y2="1"><stop stop-color="#15d7bd"/><stop offset="1" stop-color="#009a91"/></linearGradient>
+<linearGradient id="shade" x1="0" y1="0" x2=".8" y2=".6"><stop stop-color="#008781"/><stop offset="1" stop-color="#00625f"/></linearGradient>
+<linearGradient id="sea" x1=".44" y1="0" x2=".58" y2="1"><stop stop-color="#29baff"/><stop offset="1" stop-color="#0066b5"/></linearGradient>
+<linearGradient id="base" x1="0" y1="0" x2="1" y2=".15"><stop stop-color="#008781"/><stop offset="1" stop-color="#005b62"/></linearGradient>
+<path id="globe" d="M682 335 C705 282 741 226 808 227 Q848 228 880 258 L904 260 L893 379 Q871 383 845 393 Q750 397 682 335Z"/>
+<clipPath id="cut"><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#globe"/></clipPath>
+</defs>
+<path fill="url(#arm)" d="M625 397 C602 378 590 310 605 263 L647 157 Q654 139 675 122 L714 88 Q722 80 734 85 L786 106 Q796 110 787 137 Q798 149 781 163 L766 173 L741 186 Q735 188 721 184 Q689 237 709 286 Q791 242 926 262 L904 377 C862 377 831 426 750 423 Q697 420 625 397Z"/>
+<path fill="url(#shade)" d="M673 264 L685 250 L696 176 Q703 182 716 155 Q729 183 746 159 L720 120 L755 146 Q770 144 768 132 L739 107 Q787 137 790 115 L787 138 Q769 144 761 157 Q756 168 766 172 L741 186 Q735 188 721 184 Q689 237 709 286 L682 335 Q697 289 678 245Z"/>
+<path fill="#008781" d="M787 138 Q798 150 781 163 L766 173 Q744 172 760 151 Q772 138 787 138Z"/>
+<path fill="url(#base)" d="M625 397 C644 371 706 377 757 385 Q813 396 849 390 Q880 354 888 330 L884 381 C853 393 813 426 750 423 Q697 420 625 397Z"/>
+<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#globe" fill="url(#sea)"/>
+<g clip-path="url(#cut)" fill="none" stroke="#fff" stroke-width="7">
+<path d="M747 380 Q736 279 808 225 Q863 253 846 397 M697 296 Q761 343 855 305 Q885 296 915 296"/>
+</g>
 </svg>
