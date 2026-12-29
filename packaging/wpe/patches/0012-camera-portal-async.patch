@@ -1,0 +1,232 @@
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.cpp b/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.cpp
+index c4f8be34..f5caf99f 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.cpp
++++ b/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.cpp
+@@ -26,6 +26,14 @@
+ #include "GStreamerVideoCaptureSource.h"
+ #include "MockRealtimeMediaSourceCenter.h"
+ #include <wtf/Scope.h>
++#include <wtf/text/StringView.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/glib/GUniquePtr.h>
++#include <wtf/WeakRandomNumber.h>
++#include <wtf/RunLoop.h>
++#include <gio/gunixfdlist.h>
++#include <gio/gio.h>
++#include "RealtimeMediaSourceCenter.h"
+ 
+ namespace WebCore {
+ 
+@@ -62,38 +70,163 @@ void PipeWireCaptureDeviceManager::computeCaptureDevices(CompletionHandler<void(
+         return;
+     }
+ 
+-    auto portal = DesktopPortalCamera::create();
+-
+-    GST_DEBUG("Checking with Camera portal");
+-    if (!portal || !portal->isCameraPresent()) {
+-        GST_DEBUG("Portal not present or has no camera");
++    // armbrowser: pages ask for the device list on their own (sites
++    // fingerprint it, messengers prepare calls). Upstream asked the portal
++    // every time, synchronously, spinning the page's main loop until the
++    // portal answered: the page froze, and an anti-bot check waiting for
++    // enumerateDevices() (Ozon) failed. Ask once per process, without
++    // blocking, and answer the page within three seconds; cameras found
++    // later are announced as a device change.
++    switch (m_cameraState) {
++    case CameraState::Ready:
++        provisionCameras();
+         callback();
+         return;
+-    }
+-
+-    GST_DEBUG("Attempting to access the camera");
+-    portal->accessCamera([this, callback = WTF::move(callback)](auto fd) mutable {
+-        if (!fd) {
+-            GST_DEBUG("Camera access unavailable");
++    case CameraState::Unavailable:
++        if (MonotonicTime::now() < m_retryAfter) {
+             callback();
+             return;
+         }
++        m_cameraState = CameraState::Idle;
++        break;
++    case CameraState::Pending:
++    case CameraState::Idle:
++        break;
++    }
+ 
+-        GST_DEBUG("FD from portal: %d", *fd);
+-        g_object_set(m_pipewireDeviceProvider.get(), "fd", *fd, nullptr);
+-        gst_device_provider_start(m_pipewireDeviceProvider.get());
++    m_pendingCallbacks.append(WTF::move(callback));
++    if (m_cameraState == CameraState::Idle)
++        startCameraAccess();
++    RunLoop::mainSingleton().dispatchAfter(3_s, [protectedThis = Ref { *this }] {
++        if (protectedThis->m_cameraState == CameraState::Pending && !protectedThis->m_pendingCallbacks.isEmpty()) {
++            GST_DEBUG("Camera portal did not answer in time, continuing without cameras");
++            protectedThis->flushPendingCallbacks();
++        }
++    });
++}
+ 
++void PipeWireCaptureDeviceManager::flushPendingCallbacks()
++{
++    auto callbacks = std::exchange(m_pendingCallbacks, { });
++    for (auto& callback : callbacks)
++        callback();
++}
++
++void PipeWireCaptureDeviceManager::provisionCameras()
++{
++    auto& manager = GStreamerVideoCaptureDeviceManager::singleton();
++    for (auto& device : m_cameras)
++        manager.addDevice(GRefPtr<GstDevice> { device });
++}
++
++void PipeWireCaptureDeviceManager::startCameraAccess()
++{
++    m_cameraState = CameraState::Pending;
++    ref(); // released in cameraAccessFinished()
++    GUniqueOutPtr<GError> error;
++    m_connection = adoptGRef(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error.outPtr()));
++    if (!m_connection) {
++        cameraAccessFinished(-1);
++        return;
++    }
++
++    auto token = makeString("WebKit"_s, weakRandomNumber<uint32_t>());
++    auto sender = makeStringByReplacingAll(StringView::fromLatin1(g_dbus_connection_get_unique_name(m_connection.get())).substring(1), '.', '_');
++    auto objectPath = makeString("/org/freedesktop/portal/desktop/request/"_s, sender, '/', token);
++
++    m_responseSignal = g_dbus_connection_signal_subscribe(m_connection.get(), "org.freedesktop.portal.Desktop", "org.freedesktop.portal.Request",
++        "Response", objectPath.utf8().data(), nullptr, G_DBUS_SIGNAL_FLAGS_NO_MATCH_RULE,
++        reinterpret_cast<GDBusSignalCallback>(+[](GDBusConnection* connection, const char*, const char*, const char*, const char*, GVariant* parameters, gpointer userData) {
++            auto& self = *static_cast<PipeWireCaptureDeviceManager*>(userData);
++            if (self.m_responseSignal) {
++                g_dbus_connection_signal_unsubscribe(connection, self.m_responseSignal);
++                self.m_responseSignal = 0;
++            }
++            uint32_t response = 1;
++            g_variant_get(parameters, "(u@a{sv})", &response, nullptr);
++            // 0 means the user allowed camera access.
++            if (response) {
++                self.cameraAccessFinished(-1);
++                return;
++            }
++            GVariantBuilder options;
++            g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
++            g_dbus_connection_call_with_unix_fd_list(connection, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
++                "org.freedesktop.portal.Camera", "OpenPipeWireRemote", g_variant_new("(a{sv})", &options), G_VARIANT_TYPE("(h)"),
++                G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, nullptr, reinterpret_cast<GAsyncReadyCallback>(+[](GObject* source, GAsyncResult* result, gpointer userData) {
++                    auto& self = *static_cast<PipeWireCaptureDeviceManager*>(userData);
++                    GRefPtr<GUnixFDList> fdList;
++                    GUniqueOutPtr<GError> error;
++                    GRefPtr reply = adoptGRef(g_dbus_connection_call_with_unix_fd_list_finish(G_DBUS_CONNECTION(source), &fdList.outPtr(), result, &error.outPtr()));
++                    int fd = -1;
++                    if (reply && fdList) {
++                        int index = 0;
++                        g_variant_get(reply.get(), "(h)", &index);
++                        fd = g_unix_fd_list_get(fdList.get(), index, nullptr);
++                    } else if (error)
++                        gst_printerrln("Unable to open pipewire remote. Error: %s", error->message);
++                    self.cameraAccessFinished(fd);
++                }), &self);
++        }), this, nullptr);
++
++    GVariantBuilder options;
++    g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
++    g_variant_builder_add(&options, "{sv}", "handle_token", g_variant_new_string(token.utf8().data()));
++    g_dbus_connection_call(m_connection.get(), "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
++        "org.freedesktop.portal.Camera", "AccessCamera", g_variant_new("(a{sv})", &options), nullptr,
++        G_DBUS_CALL_FLAGS_NONE, -1, nullptr, reinterpret_cast<GAsyncReadyCallback>(+[](GObject* source, GAsyncResult* result, gpointer userData) {
++            auto& self = *static_cast<PipeWireCaptureDeviceManager*>(userData);
++            GUniqueOutPtr<GError> error;
++            GRefPtr reply = adoptGRef(g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error.outPtr()));
++            if (!reply) {
++                // No camera portal, or no camera.
++                GST_DEBUG("AccessCamera failed: %s", error ? error->message : "");
++                if (self.m_responseSignal) {
++                    g_dbus_connection_signal_unsubscribe(G_DBUS_CONNECTION(source), self.m_responseSignal);
++                    self.m_responseSignal = 0;
++                }
++                self.cameraAccessFinished(-1);
++            }
++        }), this);
++}
++
++void PipeWireCaptureDeviceManager::cameraAccessFinished(int fd)
++{
++    if (m_cameraState != CameraState::Pending)
++        return;
++
++    bool found = false;
++    if (fd != -1) {
++        GST_DEBUG("FD from portal: %d", fd);
++        g_object_set(m_pipewireDeviceProvider.get(), "fd", fd, nullptr);
++        gst_device_provider_start(m_pipewireDeviceProvider.get());
+         GList* devices = gst_device_provider_get_devices(m_pipewireDeviceProvider.get());
+-        GST_DEBUG("Provisioning VideoCaptureDeviceManager with %u device(s).", g_list_length(devices));
+-        auto& manager = GStreamerVideoCaptureDeviceManager::singleton();
++        GST_DEBUG("Found %u camera device(s).", g_list_length(devices));
++        m_cameras.clear();
+         while (devices) {
+-            manager.addDevice(adoptGRef(GST_DEVICE_CAST(devices->data)));
++            m_cameras.append(adoptGRef(GST_DEVICE_CAST(devices->data)));
+             devices = g_list_delete_link(devices, devices);
+         }
+-
+         gst_device_provider_stop(m_pipewireDeviceProvider.get());
+-        callback();
+-    });
++        found = !m_cameras.isEmpty();
++    }
++
++    if (found)
++        m_cameraState = CameraState::Ready;
++    else {
++        m_cameraState = CameraState::Unavailable;
++        m_retryAfter = MonotonicTime::now() + 30_s;
++    }
++
++    if (!m_pendingCallbacks.isEmpty()) {
++        if (found)
++            provisionCameras();
++        flushPendingCallbacks();
++    } else if (found) {
++        // The page was answered without cameras: tell it they appeared.
++        RealtimeMediaSourceCenter::singleton().captureDevicesChanged();
++    }
++    deref();
+ }
+ 
+ CaptureSourceOrError PipeWireCaptureDeviceManager::createCaptureSource(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints)
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.h b/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.h
+index 2a7643aa..fc22bec2 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.h
++++ b/Source/WebCore/platform/mediastream/gstreamer/PipeWireCaptureDeviceManager.h
+@@ -44,9 +44,24 @@ public:
+     CaptureSourceOrError createCaptureSource(const CaptureDevice&, MediaDeviceHashSalts&&, const MediaConstraints*);
+ 
+ private:
++    // armbrowser: the camera is looked up through the portal asynchronously,
++    // once per process, and the page gets an answer within a few seconds.
++    enum class CameraState : uint8_t { Idle, Pending, Ready, Unavailable };
++    void startCameraAccess();
++    void cameraAccessFinished(int fd);
++    void provisionCameras();
++    void flushPendingCallbacks();
++
+     OptionSet<CaptureDevice::DeviceType> m_deviceTypes;
+     GRefPtr<GstDeviceProvider> m_pipewireDeviceProvider;
+     Vector<CaptureDevice> m_devices;
++
++    CameraState m_cameraState { CameraState::Idle };
++    MonotonicTime m_retryAfter;
++    Vector<GRefPtr<GstDevice>> m_cameras;
++    Vector<CompletionHandler<void()>> m_pendingCallbacks;
++    GRefPtr<GDBusConnection> m_connection;
++    unsigned m_responseSignal { 0 };
+ };
+ 
+ } // namespace WebCore
